@@ -1,0 +1,314 @@
+---
+title: "Neural Networks: Model, Training and Tuning"
+author: "Olivia"
+date: "November 25, 2026"
+output:
+  pdf_document:
+    number_sections: false
+    toc: false
+header-includes:
+  - \usepackage{amsmath}
+  - \usepackage{booktabs}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.align = "center")
+```
+
+## 1. General idea
+
+An artificial neural network (NN) is a flexible model that learns how a set of inputs relates to an output. The idea comes from the brain, where many simple units (neurons) are linked together, each passing on a signal that depends on what it receives. McCulloch & Pitts (1943) proposed the first formal neuron, and Rosenblatt (1958) built the first trainable one, the perceptron. Networks became practical once Rumelhart, Hinton & Williams (1986) made backpropagation widely known as a way to train them.
+
+In statistical terms, a NN is a nonlinear regression or classification model with many parameters (Bishop, 1995; Hastie, Tibshirani & Friedman, 2009, ch. 11). Moro, Cortez & Rita (2014) describe NNs as more flexible than logistic regression or decision trees because no a priori restriction is imposed, so they can learn complex nonlinear mappings. The cost is that they are harder to interpret.
+
+Both provided papers use the multilayer perceptron (MLP), which Moro et al. call the most popular NN architecture:
+
+- **Moro et al. (2014):** classification. Predicts whether a bank telemarketing call sells a long-term deposit.
+- **Singh, Kaur & Kumar (2015):** regression. Predicts how many comments a Facebook post will receive in the next $H$ hours.
+
+## 2. The model
+
+A neuron takes a weighted sum of its inputs plus a bias and passes the result through an activation function $f$:
+
+$$
+s = f\Big(w_0 + \sum_{j=1}^{M} w_j x_j\Big)
+$$
+
+If $f$ is the logistic function, this single neuron is exactly logistic regression. A neural network is many of these units connected in layers. Moro et al. (2014, sec. 2.2) write the state of neuron $i$ as
+
+$$
+s_i = f\Big(w_{i,0} + \sum_{j \in P_i} w_{i,j}\, s_j\Big)
+$$
+
+where $P_i$ is the set of nodes feeding into neuron $i$, $w_{i,j}$ is the weight of the connection from $j$ to $i$, and the input nodes hold the data values $s_1 = x_{k,1}, \dots, s_M = x_{k,M}$.
+
+For one hidden layer with $H$ neurons and a single output, the whole model is:
+
+$$
+\hat y = f_{out}\Big(\beta_0 + \sum_{h=1}^{H} \beta_h \, f\big(\alpha_{0h} + \sum_{j=1}^{M} \alpha_{jh} x_j\big)\Big)
+$$
+
+- The weights $\alpha$ and $\beta$ are the parameters to estimate.
+- The hidden neurons create $H$ new features, each a nonlinear transformation of the inputs, and the output layer combines them.
+
+The universal approximation theorem says that, with enough hidden neurons, one hidden layer can approximate any continuous function to any desired accuracy (Cybenko, 1989; Hornik, Stinchcombe & White, 1989). That is the theoretical basis for the method's flexibility.
+
+The model has three separate parts: the architecture, the activation functions and the training algorithm. The next sections take them in turn.
+
+## 3. Topology / architecture
+
+The architecture fixes the shape of the network: how many layers there are and how many neurons each layer has.
+
+```{r network-diagram, echo=FALSE, fig.width=7, fig.height=3.6, fig.cap="A 3-4-1 multilayer perceptron. Each line is one weight."}
+op <- par(mar = c(1, 1, 2, 1))
+xi <- 1; xh <- 3; xo <- 5
+yi <- c(2, 3, 4); yh <- c(1.5, 2.5, 3.5, 4.5); yo <- 3
+plot(NA, xlim = c(0.3, 5.7), ylim = c(0.6, 5.4), axes = FALSE, xlab = "", ylab = "")
+for (a in yi) for (b in yh) segments(xi, a, xh, b, col = "grey60")
+for (b in yh) segments(xh, b, xo, yo, col = "grey60")
+symbols(rep(xi, 3), yi, circles = rep(0.25, 3), inches = FALSE, add = TRUE, bg = "white")
+symbols(rep(xh, 4), yh, circles = rep(0.25, 4), inches = FALSE, add = TRUE, bg = "white")
+symbols(xo, yo, circles = 0.25, inches = FALSE, add = TRUE, bg = "lightblue", fg = "steelblue", lwd = 2)
+text(xi, yi, c("x3", "x2", "x1"))
+text(xh, yh, c("h4", "h3", "h2", "h1"))
+text(xo, yo, expression(hat(y)))
+text(c(xi, xh, xo), 5.25, c("Input layer (M = 3)", "Hidden layer (H = 4), f(z)", "Output layer"), font = 2)
+text(2, 0.7, expression("weights " * alpha * ": 3 x 4 = 12"), col = "grey30")
+text(4, 0.7, expression("weights " * beta * ": 4"), col = "grey30")
+par(op)
+```
+
+Each hidden and output neuron also has a bias, so the 3-4-1 network has $12 + 4 + 4 + 1 = 21$ parameters.
+
+| Element | Meaning | In the provided sources |
+|:------------|:--------------------|:------------------------------------------|
+| Input layer | One node per feature ($M$). Inputs are usually standardised. | Moro: 22 inputs selected from 150 candidates, standardised to mean 0 and sd 1. Singh: 53 features. |
+| Hidden layers | How many layers there are. | Moro: 1. Singh: 1 or 2. |
+| Neurons per hidden layer | Sets the model's complexity. | Moro: $H$ hidden nodes. $H = 0$ is the same as logistic regression; a high $H$ learns complex nonlinear relationships. $H = 6$ was chosen. Singh: MLP(4), one layer with 4 neurons, and MLP(20,4), two layers with 20 and 4 neurons. |
+| Output layer | One node for a binary class or a regression target, $K$ nodes for $K$ classes. | Moro: 1 node, which outputs a probability. Singh: 1 node, the comment count. |
+
+The number of weights grows quickly. A 7-8-1 network has $7 \times 8 + 8 = 64$ weights into the hidden layer plus $8 + 1 = 9$ into the output, so 73 parameters in total.
+
+In an MLP, signals only move forward (feed-forward). Singh et al. also use an RBF network, whose hidden neurons respond to the distance from a cluster centre (Gaussian functions) instead of to a weighted sum (Bors, 2001); in their study it took the longest to run. Deep learning means many hidden layers (Goodfellow, Bengio & Courville, 2016).
+
+## 4. Activation functions
+
+Activation functions connect the layers and supply the nonlinearity. Without a nonlinear $f$, any stack of layers reduces to one linear model.
+
+| Function | Formula | Typical use |
+|:-----------|:----------------------------|:-------------------------------------|
+| Logistic (sigmoid) | $f(z) = \dfrac{1}{1 + e^{-z}}$, range $(0, 1)$ | Classic choice for hidden and output layers. Used by Moro et al., so the output node gives a probability. |
+| tanh | $f(z) = \dfrac{e^{z} - e^{-z}}{e^{z} + e^{-z}}$, range $(-1, 1)$ | Hidden layers. Centred on zero, which often helps training. |
+| ReLU | $f(z) = \max(0, z)$ | Standard in deep networks; avoids vanishing gradients (Nair & Hinton, 2010; Glorot, Bordes & Bengio, 2011). |
+| Identity (linear) | $f(z) = z$ | Output layer for regression, e.g. comment counts in Singh et al. |
+| Softmax | $f(z_k) = \dfrac{e^{z_k}}{\sum_{l} e^{z_l}}$ | Output layer for more than two classes. |
+
+The logistic function has the simple derivative
+
+$$
+f'(z) = f(z)\,\big(1 - f(z)\big),
+$$
+
+which makes it convenient for backpropagation.
+
+## 5. Training algorithm: backpropagation
+
+Training finds the weights $w$ that minimise a loss function $R(w)$ on the training data. For regression this is the squared error, for classification the cross-entropy (negative log-likelihood):
+
+$$
+R(w) = \frac{1}{2}\sum_{k=1}^{N} \big(y_k - \hat y_k\big)^2
+\qquad \text{or} \qquad
+R(w) = -\sum_{k=1}^{N} \Big[y_k \log \hat y_k + (1 - y_k)\log(1 - \hat y_k)\Big]
+$$
+
+There is no closed-form solution, so the minimum is found iteratively by gradient descent, with learning rate $\eta$:
+
+$$
+w \leftarrow w - \eta \, \frac{\partial R}{\partial w}
+$$
+
+Backpropagation is the efficient way to compute all the partial derivatives with the chain rule (Rumelhart et al., 1986; Hastie et al., 2009, sec. 11.4). Each iteration has three steps:
+
+1. **Forward pass:** feed the inputs through the network, layer by layer, to compute the prediction $\hat y$.
+2. **Backward pass:** compute the error at the output and send it backwards.
+    - Output layer: $\delta_{out} = (\hat y - y)\, f'(z_{out})$.
+    - Hidden layer: $\delta_h = f'(z_h)\, \beta_h\, \delta_{out}$. Each hidden neuron gets its share of the error in proportion to its outgoing weight.
+    - Gradient of a weight: $\dfrac{\partial R}{\partial w_{i,j}} = \delta_i \, s_j$, the $\delta$ of the receiving neuron times the activation of the sending neuron.
+3. **Update** all weights and repeat. One pass through the whole training set is an epoch.
+
+Common variants:
+
+- **Momentum:** adds a fraction $\mu$ of the previous update to smooth the path, $\Delta w_t = -\eta \, \partial R / \partial w + \mu \, \Delta w_{t-1}$. Singh et al. used $\eta = 0.1$, $\mu = 0.01$ and 100 training iterations (WEKA).
+- **Quasi-Newton (BFGS):** uses approximate second-derivative information and usually converges faster on small and medium networks. Moro et al. trained with BFGS for 100 epochs (R package rminer). R's nnet package also uses BFGS (Venables & Ripley, 2002).
+- **Stochastic / mini-batch gradient descent and Adam** (Kingma & Ba, 2015): the standard for large data and deep networks.
+
+The loss surface is non-convex, so the result depends on the random starting weights and training can end in a local minimum. Moro et al. note that the final solution depends on the starting weights. Their fix is an ensemble of $N_r = 7$ networks whose predictions are averaged, as Hastie et al. (2009, sec. 11.5) recommend. The R example in section 7 shows this happening.
+
+## 6. Estimation and tuning
+
+Backpropagation fits the weights. The hyperparameters cannot be fitted that way and must be tuned on data not used for fitting.
+
+| Hyperparameter / choice | What it controls | In the provided sources |
+|:-------------|:--------------------|:------------------------------------------|
+| Hidden neurons $H$ and number of layers | Too few underfit, too many overfit. | Moro: heuristic $H = \mathrm{round}(M/2) = 11$, then grid search over $H \in \{0, 2, 6, 8, 10, 12\}$ on an internal holdout. $H = 6$ gave the same AUC (0.929), so the simpler model was kept. Singh: fixed at (4) and (20, 4). |
+| Weight decay $\lambda$ | Adds $\lambda \sum w^2$ to the loss and shrinks the weights, like ridge regression (Hastie et al., 2009, sec. 11.5.2). | Not used. Shown in the R example. |
+| Early stopping, dropout | Stop when validation error rises (Prechelt, 1998); randomly drop neurons in deep nets (Srivastava et al., 2014). | Not used. |
+| Learning rate, momentum, epochs | Speed and stability of training. | Singh: $\eta = 0.1$, $\mu = 0.01$, 100 iterations. Moro: 100 BFGS epochs. |
+| Validation design | How hyperparameters and models are compared. | Moro: repeated holdout (2/3 fit, 1/3 validation, 20 runs), then a rolling-window test that refits on the most recent contacts. Singh: temporal 80/20 split. |
+| Input preprocessing | Puts inputs on the same scale so starting weights and gradients are well scaled. | Moro: standardised to mean 0, sd 1. |
+
+With weight decay, the loss that is minimised becomes
+
+$$
+R_\lambda(w) = R(w) + \lambda \sum_{i,j} w_{i,j}^2 .
+$$
+
+**Evaluation.** In Moro et al., the NN was the best of four models, with AUC 0.929 in the modelling phase and 0.794 in the realistic rolling-window test, ahead of SVM, decision trees and logistic regression. Singh et al. found the opposite: on their task, decision trees beat the MLPs on most measures, and the two-layer MLP(20,4) took much longer to train. A NN is not better by default; its advantage depends on the data and on careful tuning.
+
+**Interpretability.** NNs are black boxes. Moro et al. opened theirs up with a sensitivity analysis, which varies one input and watches the output (Cortez & Embrechts, 2013). They also fitted a decision tree to the NN's predictions to extract readable rules. The Euribor rate and call direction (inbound vs. outbound) came out as the most important inputs.
+
+## 7. Example in R
+
+A 2-2-1 network trained by hand learns XOR, which logistic regression cannot. On real data, a tuned nnet ensemble matched logistic regression. The code below runs when the document is knitted and needs only base R plus the recommended packages nnet and MASS.
+
+### Part 1: backpropagation by hand on XOR
+
+XOR cannot be separated by a straight line, so a network with no hidden layer fails. The network below has sigmoid activations and is trained with gradient descent, $\eta = 0.5$.
+
+```{r xor}
+X <- matrix(c(0, 0,  0, 1,  1, 0,  1, 1), ncol = 2, byrow = TRUE)
+y <- c(0, 1, 1, 0)
+sigmoid <- function(z) 1 / (1 + exp(-z))
+
+set.seed(2)   # with set.seed(1) or set.seed(42) training gets stuck in a local minimum
+W1 <- matrix(runif(4, -1, 1), nrow = 2); b1 <- runif(2, -1, 1)  # input  -> hidden
+W2 <- matrix(runif(2, -1, 1), nrow = 2); b2 <- runif(1, -1, 1)  # hidden -> output
+
+eta <- 0.5; epochs <- 10000; n <- nrow(X); loss <- numeric(epochs)
+for (e in 1:epochs) {
+  A1 <- sigmoid(sweep(X %*% W1, 2, b1, "+"))   # forward: hidden layer
+  A2 <- sigmoid(A1 %*% W2 + b2)                # forward: output
+  loss[e] <- mean((A2 - y)^2) / 2
+  delta2 <- (A2 - y) * A2 * (1 - A2)           # backward: output error
+  delta1 <- (delta2 %*% t(W2)) * A1 * (1 - A1) # backward: hidden error
+  W2 <- W2 - eta * t(A1) %*% delta2 / n        # gradient-descent updates
+  b2 <- b2 - eta * sum(delta2) / n
+  W1 <- W1 - eta * t(X)  %*% delta1 / n
+  b1 <- b1 - eta * colSums(delta1) / n
+}
+
+lr <- suppressWarnings(glm(y ~ X[, 1] + X[, 2], family = binomial))
+knitr::kable(data.frame(x1 = X[, 1], x2 = X[, 2], target = y,
+                        NN = round(as.vector(A2), 3),
+                        logistic_regression = round(fitted(lr), 3)),
+             caption = "XOR: neural network vs. logistic regression")
+```
+
+The loss fell from `r round(loss[1], 3)` after the first epoch to `r format(round(loss[epochs], 4), scientific = FALSE)` after `r format(epochs, big.mark = ",")` epochs.
+
+```{r xor-loss, fig.width=6, fig.height=3.2, fig.cap="Training loss of the 2-2-1 network on XOR."}
+plot(loss, type = "l", log = "x", xlab = "epoch", ylab = "loss")
+```
+
+With `set.seed(1)` or `set.seed(42)` instead, training gets stuck in a local minimum, with two outputs stuck near 0.5. This is the starting-weight dependence that Moro et al. handle with an ensemble.
+
+### Part 2: real data, tuned like Moro et al.
+
+The Pima diabetes data from MASS has 7 inputs and a binary outcome (200 training, 332 test cases). The code standardises the inputs, grid-searches $H$ and weight decay $\lambda$ on a 2/3--1/3 holdout (5 random starts each), then trains an ensemble of 7 BFGS-trained networks. Model quality is measured by the AUC, computed with the Mann--Whitney rank formula.
+
+```{r pima-setup}
+library(nnet); library(MASS)
+train <- Pima.tr; test <- Pima.te
+inputs <- setdiff(names(train), "type")
+mu <- sapply(train[inputs], mean); sdv <- sapply(train[inputs], sd)
+scale_df <- function(d) { d[inputs] <- scale(d[inputs], mu, sdv); d }
+train <- scale_df(train); test <- scale_df(test)
+
+auc <- function(prob, truth) {
+  pos <- truth == "Yes"; r <- rank(prob)
+  (sum(r[pos]) - sum(pos) * (sum(pos) + 1) / 2) / (sum(pos) * sum(!pos))
+}
+```
+
+```{r pima-grid}
+set.seed(1)
+idx <- sample(nrow(train), round(2 / 3 * nrow(train)))
+fit_part <- train[idx, ]; val_part <- train[-idx, ]
+
+grid <- expand.grid(size = c(0, 1, 2, 4, 6, 8), decay = c(0, 0.01, 0.1, 1))
+grid$val_auc <- NA
+for (g in seq_len(nrow(grid))) {
+  s <- grid$size[g]; d <- grid$decay[g]
+  grid$val_auc[g] <- mean(replicate(5, {
+    m <- nnet(type ~ ., data = fit_part, size = s, decay = d,
+              skip = (s == 0), maxit = 500, trace = FALSE)
+    auc(predict(m, val_part, type = "raw"), val_part$type)
+  }))
+}
+tab <- reshape(grid, idvar = "size", timevar = "decay", direction = "wide")
+names(tab) <- c("H", "decay 0", "decay 0.01", "decay 0.1", "decay 1")
+knitr::kable(tab, digits = 3, row.names = FALSE,
+             caption = "Validation AUC by hidden neurons H and weight decay")
+```
+
+$H = 0$ with a skip layer is plain logistic regression. To show an actual network, the final model uses the best setting with at least one hidden neuron, as an ensemble of 7 networks whose predictions are averaged.
+
+```{r pima-final}
+nn_grid <- grid[grid$size > 0, ]
+best <- nn_grid[which.max(nn_grid$val_auc), ]
+
+set.seed(2)
+ens <- lapply(1:7, function(i)
+  nnet(type ~ ., data = train, size = best$size, decay = best$decay,
+       maxit = 500, trace = FALSE))
+p_nn <- rowMeans(sapply(ens, predict, newdata = test, type = "raw"))
+p_lr <- predict(glm(type ~ ., data = train, family = binomial), test, type = "response")
+
+knitr::kable(data.frame(
+  model = c(sprintf("NN ensemble (7-%d-1, decay %g)", best$size, best$decay),
+            "Logistic regression"),
+  test_AUC = round(c(auc(p_nn, test$type), auc(p_lr, test$type)), 3)),
+  caption = "Test-set results")
+```
+
+- **Without weight decay, larger networks overfit:** validation AUC falls as $H$ grows. With $\lambda = 1$, every $H$ reaches about 0.86.
+- **Test set:** the NN ensemble and logistic regression score almost the same AUC.
+- **The best overall setting is $H = 0$**, plain logistic regression. On this nearly linear problem the extra flexibility does not help, which agrees with Singh et al.'s finding that a NN is not automatically better.
+
+## 8. Conclusion
+
+A neural network is a layered composition of simple neurons, each a weighted sum passed through a nonlinear activation function. With enough hidden neurons it can approximate any continuous function.
+
+- **Architecture** (layers, neurons per layer) sets the model's complexity.
+- **Activation functions** (sigmoid, tanh, ReLU; linear or softmax output) supply the nonlinearity and decide the type of output.
+- **Training** minimises a loss: backpropagation computes the gradients with the chain rule, and gradient descent, momentum or BFGS updates the weights.
+- **Tuning** picks $H$, weight decay, learning rate and epochs on validation data. Because the loss is non-convex, several random starts or an ensemble is good practice.
+- **Strengths:** flexibility and high accuracy on nonlinear problems. In Moro et al. it was the best of four models.
+- **Weaknesses:** a black box, sensitive to tuning and starting values, can be slow to train, and does not always win. In Singh et al., decision trees were better.
+
+## References
+
+### Provided sources
+
+- Moro, S., Cortez, P., & Rita, P. (2014). A data-driven approach to predict the success of bank telemarketing. *Decision Support Systems*, 62, 22--31.
+- Singh, K., Kaur, R., & Kumar, D. (2015). Comment volume prediction using neural networks and decision trees. *Proc. 17th UKSIM-AMSS Int. Conf. on Modelling and Simulation*, 15--20. IEEE.
+
+### Theory
+
+- Bishop, C. M. (1995). *Neural Networks for Pattern Recognition*. Oxford University Press.
+- Bors, A. G. (2001). Introduction of the radial basis function (RBF) networks. *Online Symposium for Electronics Engineers*.
+- Cortez, P., & Embrechts, M. J. (2013). Using sensitivity analysis and visualization techniques to open black box data mining models. *Information Sciences*, 225, 1--17.
+- Cybenko, G. (1989). Approximation by superpositions of a sigmoidal function. *Mathematics of Control, Signals and Systems*, 2(4), 303--314.
+- Glorot, X., Bordes, A., & Bengio, Y. (2011). Deep sparse rectifier neural networks. *AISTATS*.
+- Goodfellow, I., Bengio, Y., & Courville, A. (2016). *Deep Learning*. MIT Press.
+- Hastie, T., Tibshirani, R., & Friedman, J. (2009). *The Elements of Statistical Learning* (2nd ed.). Springer. Ch. 11.
+- Hornik, K., Stinchcombe, M., & White, H. (1989). Multilayer feedforward networks are universal approximators. *Neural Networks*, 2(5), 359--366.
+- Kingma, D. P., & Ba, J. (2015). Adam: A method for stochastic optimization. *ICLR*.
+- McCulloch, W. S., & Pitts, W. (1943). A logical calculus of the ideas immanent in nervous activity. *Bulletin of Mathematical Biophysics*, 5, 115--133.
+- Nair, V., & Hinton, G. E. (2010). Rectified linear units improve restricted Boltzmann machines. *ICML*.
+- Prechelt, L. (1998). Early stopping -- but when? In *Neural Networks: Tricks of the Trade*, Springer, 55--69.
+- Rosenblatt, F. (1958). The perceptron: A probabilistic model for information storage and organization in the brain. *Psychological Review*, 65(6), 386--408.
+- Rumelhart, D. E., Hinton, G. E., & Williams, R. J. (1986). Learning representations by back-propagating errors. *Nature*, 323, 533--536.
+- Srivastava, N., Hinton, G., Krizhevsky, A., Sutskever, I., & Salakhutdinov, R. (2014). Dropout: A simple way to prevent neural networks from overfitting. *Journal of Machine Learning Research*, 15, 1929--1958.
+- Venables, W. N., & Ripley, B. D. (2002). *Modern Applied Statistics with S* (4th ed.). Springer.
