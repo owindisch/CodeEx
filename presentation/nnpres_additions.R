@@ -4,7 +4,9 @@
 # Paste this at the end of nnpres.R (or source() it after running nnpres.R).
 # It reuses objects created there: train_cv, cv_control, cv_folds, train_data,
 # test_data, X_train_scaled, X_test_scaled, y_train_binary, y_test,
-# nn_tuned, nn_test_prob, nn_test_cm, predictor_names.
+# nn_tuned, nn_test_prob, nn_test_cm.
+# RQ1: Can the network diagnose reliably, without missing cancers?
+# RQ2: Does the network's flexibility pay off compared with simpler models?
 # Extra packages: none beyond those already loaded (caret, nnet, pROC, ggplot2, tidyr).
 
 # Helper: test-set metrics from P(malignant) and a threshold
@@ -121,7 +123,7 @@ uncertainty <- rbind(
 print(uncertainty, digits = 4)
 
 # ------------------------------------------------------------
-# 11.4 RQ1 (clinical): Choosing the threshold to avoid missed cancers
+# 11.4 RQ1: Choosing the threshold to avoid missed cancers
 # ------------------------------------------------------------
 # Thresholds are judged on the out-of-fold CV predictions (training data only),
 # then applied once to the test set.
@@ -141,55 +143,7 @@ threshold_table <- do.call(rbind, lapply(thresholds, function(t) {
 print(threshold_table, digits = 3)
 
 # ------------------------------------------------------------
-# 11.5 RQ3: Which nuclear characteristics drive the diagnosis?
-#       Grouped permutation importance (handles correlated predictors)
-# ------------------------------------------------------------
-# Permuting one feature at a time understates importance when features are
-# correlated (radius, perimeter, area). Here all three versions of a
-# characteristic (mean, se, worst) are shuffled together, with the same rows
-# for each, so the correlated copies cannot stand in for each other.
-characteristics <- unique(sub("_(mean|se|worst)$", "", predictor_names))
-groups <- setNames(lapply(characteristics, function(g)
-  which(sub("_(mean|se|worst)$", "", predictor_names) == g)), characteristics)
-
-fold_auc <- function(model, X, truth)
-  as.numeric(auc(roc(truth, as.vector(predict(model, X)),
-                     levels = c("B", "M"), direction = "<", quiet = TRUE)))
-
-set.seed(123)
-group_importance <- do.call(rbind, lapply(seq_along(cv_folds), function(fold) {
-  tr <- train_data[cv_folds[[fold]], ]
-  va <- train_data[-cv_folds[[fold]], ]
-  m  <- sapply(tr[, predictor_names], mean)
-  s  <- sapply(tr[, predictor_names], sd)
-  Xtr <- scale(tr[, predictor_names], m, s)
-  Xva <- scale(va[, predictor_names], m, s)
-  model <- nnet(Xtr, ifelse(tr$diagnosis == "M", 1, 0),
-                size = nn_tuned$bestTune$size, decay = nn_tuned$bestTune$decay,
-                entropy = TRUE, maxit = 1000, trace = FALSE)
-  base <- fold_auc(model, Xva, va$diagnosis)
-  data.frame(Fold = fold, Characteristic = characteristics,
-             Importance = sapply(groups, function(cols) mean(replicate(10, {
-               Xp <- Xva
-               Xp[, cols] <- Xp[sample(nrow(Xp)), cols]
-               base - fold_auc(model, Xp, va$diagnosis)
-             }))))
-}))
-
-group_summary <- aggregate(Importance ~ Characteristic, group_importance, mean)
-group_summary <- group_summary[order(-group_summary$Importance), ]
-print(group_summary, digits = 3)
-
-print(ggplot(group_summary,
-             aes(x = reorder(gsub("[._]", " ", Characteristic), Importance), y = Importance)) +
-        geom_col(fill = "steelblue", width = 0.7) + coord_flip() +
-        labs(title = "Which nuclear characteristics matter?",
-             subtitle = "Drop in validation AUC when mean, SE and worst are shuffled together",
-             x = NULL, y = "Decrease in AUC") +
-        theme_minimal())
-
-# ------------------------------------------------------------
-# 11.6 Limitation check: How stable is the network across random starts?
+# 11.5 RQ1 / limitation: How stable is the network across random starts?
 # ------------------------------------------------------------
 # Refit the initial (decay 0) and tuned (decay 1) networks with 20 different
 # random starting weights on the full training set and evaluate on the test set.
@@ -214,3 +168,21 @@ print(ggplot(seed_runs, aes(factor(Decay), Accuracy, fill = factor(Decay))) +
         labs(title = "Test accuracy over 20 random starting weights",
              x = "Weight decay", y = "Test accuracy") +
         theme_minimal() + theme(legend.position = "none"))
+
+# ------------------------------------------------------------
+# 11.6 Figure for the RQ2 slide
+# ------------------------------------------------------------
+dfb <- data.frame(
+  Model = factor(rep(c("Neural network\n(30-5-1, decay 1)", "Logistic regression\n(30 features, decay)"), each = 50),
+                 levels = c("Neural network\n(30-5-1, decay 1)", "Logistic regression\n(30 features, decay)")),
+  AUC = c(nn_rep$resample$ROC, lr_rep$resample$ROC))
+rq2_plot <- ggplot(dfb, aes(Model, AUC, fill = Model)) +
+  geom_boxplot(width = 0.5, alpha = 0.8, outlier.shape = NA) +
+  geom_jitter(width = 0.1, height = 0, size = 1.2, alpha = 0.6) +
+  scale_fill_manual(values = c("steelblue", "grey60")) +
+  labs(title = "AUC over 50 resamples (10 x 5-fold CV)",
+       subtitle = "Mean 0.9942 vs 0.9939, paired difference p = 0.18",
+       x = NULL, y = "Validation AUC") +
+  theme_minimal(base_size = 11) + theme(legend.position = "none")
+print(rq2_plot)
+ggsave("rq2_boxplot.png", rq2_plot, width = 5.14, height = 4.17, dpi = 220)
