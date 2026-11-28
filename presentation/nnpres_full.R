@@ -30,7 +30,22 @@ library(NeuralNetTools)
 library(pROC)
 
 # Import dataset
+# Works with both versions of the data:
+#  - the Kaggle CSV (header row with id, diagnosis, ..., empty column X)
+#  - the raw UCI file wdbc.data (no header row): column names are added here
 data <- read.csv("breastcancerdata.csv", header = TRUE, sep = ",")
+
+if (!"diagnosis" %in% names(data)) {
+  data <- read.csv("breastcancerdata.csv", header = FALSE, sep = ",")
+  characteristics <- c("radius", "texture", "perimeter", "area", "smoothness",
+                       "compactness", "concavity", "concave.points",
+                       "symmetry", "fractal_dimension")
+  names(data) <- c("id", "diagnosis",
+                   paste0(characteristics, "_mean"),
+                   paste0(characteristics, "_se"),
+                   paste0(characteristics, "_worst"))
+}
+print(dim(data))   # should be 569 rows
 
 # ============================================================
 # 2. INITIAL DATA EXPLORATION
