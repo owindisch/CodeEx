@@ -10,7 +10,7 @@
 # Section 11:    analyses for the research questions (baselines,
 #                repeated CV, confidence intervals, thresholds,
 #                seed stability, RQ2 figure)
-# Needs: breastcancerdata.csv in the working directory
+# Needs: wdbc.data (from the UCI zip) in the working directory
 # ============================================================
 
 # ============================================================
@@ -30,22 +30,19 @@ library(NeuralNetTools)
 library(pROC)
 
 # Import dataset
-# Works with both versions of the data:
-#  - the Kaggle CSV (header row with id, diagnosis, ..., empty column X)
-#  - the raw UCI file wdbc.data (no header row): column names are added here
-data <- read.csv("breastcancerdata.csv", header = TRUE, sep = ",")
+# wdbc.data (UCI Breast Cancer Wisconsin Diagnostic) has no header row,
+# so the 32 column names are added here: id, diagnosis, then the
+# 10 nucleus characteristics as mean, standard error (se) and worst.
+data <- read.csv("wdbc.data", header = FALSE, sep = ",")
 
-if (!"diagnosis" %in% names(data)) {
-  data <- read.csv("breastcancerdata.csv", header = FALSE, sep = ",")
-  characteristics <- c("radius", "texture", "perimeter", "area", "smoothness",
-                       "compactness", "concavity", "concave.points",
-                       "symmetry", "fractal_dimension")
-  names(data) <- c("id", "diagnosis",
-                   paste0(characteristics, "_mean"),
-                   paste0(characteristics, "_se"),
-                   paste0(characteristics, "_worst"))
-}
-print(dim(data))   # should be 569 rows
+characteristics <- c("radius", "texture", "perimeter", "area", "smoothness",
+                     "compactness", "concavity", "concave.points",
+                     "symmetry", "fractal_dimension")
+names(data) <- c("id", "diagnosis",
+                 paste0(characteristics, "_mean"),
+                 paste0(characteristics, "_se"),
+                 paste0(characteristics, "_worst"))
+print(dim(data))   # should be 569 rows, 32 columns
 
 # ============================================================
 # 2. INITIAL DATA EXPLORATION
@@ -65,8 +62,6 @@ print(summary(data))
 # Check duplicate IDs
 print(sum(duplicated(data$id)))
 
-# Check empty column
-print(all(is.na(data$X)))
 
 # ============================================================
 # 3. DATA CLEANING
@@ -74,7 +69,6 @@ print(all(is.na(data$X)))
 
 # Remove unnecessary columns
 data$id <- NULL
-data$X <- NULL
 
 # Convert target variable into a factor
 data$diagnosis <- factor(data$diagnosis, levels = c("B", "M"))
