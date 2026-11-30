@@ -7,14 +7,15 @@
 #
 # Every block starts with ">>> SLIDE n" and a short explanation of
 # what the code does and what ends up on that slide.
-# Slide numbers refer to Breast_cancer_diagnosis_with_a_neural_network_RQ1.pptx.
+# Slide numbers refer to Breast_cancer_diagnosis_with_a_neural_network_RQ1.pptx
+# (29 slides: title, roadmap, data, ...).
 #
 # Needs: wdbc.data (from the UCI zip) in the working directory.
 # Packages: ggplot2, tidyr, caret, nnet, NeuralNetTools, pROC.
 # Runtime: about 30 seconds.
 # ============================================================
 
-# >>> SLIDE 4 (data) ------------------------------------------------
+# >>> SLIDE 3 (data) ------------------------------------------------
 # Load the packages and read wdbc.data. The file has no header row, so
 # we add the 32 column names ourselves: id, diagnosis, and the 10 nucleus
 # characteristics as _mean, _se (standard error) and _worst (largest).
@@ -51,7 +52,7 @@ names(data) <- c("id", "diagnosis",
                  paste0(characteristics, "_worst"))
 print(dim(data))   # should be 569 rows, 32 columns
 
-# >>> SLIDE 4 (data) ------------------------------------------------
+# >>> SLIDE 3 (data) ------------------------------------------------
 # First look: 569 rows, 32 columns, variable types, summary statistics,
 # and a check that every id is unique (one row per patient sample).
 # ============================================================
@@ -73,7 +74,7 @@ print(summary(data))
 print(sum(duplicated(data$id)))
 
 
-# >>> SLIDE 5 (cleaning) --------------------------------------------
+# >>> SLIDE 4 (cleaning) --------------------------------------------
 # Drop the id (no information), make the diagnosis a factor with levels
 # B (benign) and M (malignant), and check: no missing values, no
 # duplicate rows, no predictor with zero variance.
@@ -102,10 +103,10 @@ print(variances[variances == 0])
 print(dim(data))
 str(data)
 
-# >>> SLIDE 4 (Figure 1) and SLIDE 6 ---------------------------------
+# >>> SLIDE 3 (Figure 1) and SLIDE 5 ---------------------------------
 # Class counts: 357 benign (62.7%), 212 malignant (37.3%) -> Figure 1.
 # Min/max/mean/SD of every predictor: area reaches 2,501 while fractal
-# dimension stays near 0.05-0.10 -> the reason for standardisation (slide 6).
+# dimension stays near 0.05-0.10 -> the reason for standardisation (slide 5).
 # ============================================================
 # 4. EXPLORATORY DATA ANALYSIS
 # ============================================================
@@ -145,7 +146,7 @@ scale_summary <- data.frame(
 
 print(round(scale_summary, 4))
 
-# >>> SLIDES 5 and 6 (split, scaling, CV folds) ----------------------
+# >>> SLIDES 4 and 5 (split, scaling, CV folds) ----------------------
 # 5.1 Stratified 80/20 split (createDataPartition): 456 training samples
 #     (286 B, 170 M) and 113 test samples (71 B, 42 M), 37% malignant in both.
 #     The test set is not used again until section 10.
@@ -323,15 +324,15 @@ cv_control <- trainControl(
 train_cv <- train_data
 train_cv$diagnosis <- factor(train_cv$diagnosis, levels = c("M", "B"))
 
-# >>> SLIDES 13 and 14 (first model) ---------------------------------
+# >>> SLIDES 12 and 13 (first model) ---------------------------------
 # 6.1 Fit a 30-5-1 network with nnet: 5 hidden neurons, entropy = TRUE
 #     (cross-entropy loss), decay = 0 (no regularisation), up to 1000 BFGS
 #     iterations. trace = TRUE prints the loss per 10 iterations, which we
 #     keep for Figure 5. Result: loss 278.9 -> 0.00009, converged.
 # 6.2-6.3 Predict the training set: 456 of 456 correct (100%), largest
-#     weight 54 -> left table on slide 14.
+#     weight 54 -> left table on slide 13.
 # 6.4 Same model under 5-fold CV with caret::train: AUC 0.966,
-#     sensitivity 0.941, specificity 0.969 -> right table on slide 14.
+#     sensitivity 0.941, specificity 0.969 -> right table on slide 13.
 #     Perfect training fit + weaker CV = overfitting.
 # ============================================================
 # 6. NEURAL NETWORK
@@ -419,13 +420,13 @@ print(nn_cv$results)
 # Check convergence of final fitted model
 print(nn_cv$finalModel$convergence)
 
-# >>> SLIDES 17, 18 and 19 (tuning) ----------------------------------
+# >>> SLIDES 16, 17 and 18 (tuning) ----------------------------------
 # Grid: hidden neurons 1, 3, 5, 10, 15 x weight decay 0, 0.001, 0.01, 0.1, 1
 # = 25 settings. caret fits each one on the 5 folds (125 networks), scores
 # it by the mean validation AUC (metric = "ROC"), picks the best and refits
 # it on all 456 training samples.
-# Best: size 5, decay 1 (CV AUC 0.9942). The line plot is Figure 8 (slide 18);
-# the top-five table is slide 19.
+# Best: size 5, decay 1 (CV AUC 0.9942). The line plot is Figure 8 (slide 17);
+# the top-five table is slide 18.
 # ============================================================
 # 7. NEURAL NETWORK HYPERPARAMETER TUNING
 # ============================================================
@@ -487,17 +488,17 @@ nn_ranked <- nn_tuned$results[
 # Display the five best configurations
 print(head(nn_ranked, 5))
 
-# >>> SLIDES 9, 11, 13, 15, 16 and 20 (inside the network) -----------
-# 8.1 plotnet(): draw the tuned 30-5-1 network -> Figure 3 (slide 9).
+# >>> SLIDES 8, 10, 12, 14, 15 and 19 (inside the network) -----------
+# 8.1 plotnet(): draw the tuned 30-5-1 network -> Figure 3 (slide 8).
 # 8.2 Forward pass by hand for the first training sample: weighted sums,
-#     sigmoid, output; 0.9860 = predict() -> slide 11.
-# 8.3 Loss per BFGS iteration, without and with decay -> Figure 5 (slide 13).
+#     sigmoid, output; 0.9860 = predict() -> slide 10.
+# 8.3 Loss per BFGS iteration, without and with decay -> Figure 5 (slide 12).
 # 8.4 Split the decay-1 objective: 34.7 cross-entropy + 27.5 penalty = 62.2,
-#     equal to what nnet reports -> table and Figure 6 (slide 15).
+#     equal to what nnet reports -> table and Figure 6 (slide 14).
 # 8.5 Weight sizes: mean |w| 8.89 -> 0.27, max 54 -> 2.9 -> table and
-#     Figure 7 (slide 16).
+#     Figure 7 (slide 15).
 # 8.6 Same network (size 5, decay 1) with and without standardisation on the
-#     same folds: sensitivity 0.906 -> 0.947 -> table and Figure 9 (slide 20).
+#     same folds: sensitivity 0.906 -> 0.947 -> table and Figure 9 (slide 19).
 # ============================================================
 # 8. NETWORK MECHANICS AND DIAGNOSTICS
 # ============================================================
@@ -906,7 +907,7 @@ print(ggplot(scaling_results_long,
         theme_minimal() +
         theme(legend.position = "bottom"))
 
-# >>> SLIDE 21 (permutation importance) ------------------------------
+# >>> SLIDE 20 (permutation importance) ------------------------------
 # For each fold: scale, refit the tuned network, compute validation AUC;
 # then shuffle one feature at a time (10 times) and record the AUC drop.
 # Average over folds -> top 10 bar chart (Figure 10). Top: texture_worst,
@@ -1082,15 +1083,15 @@ print(ggplot(importance_top10,
         ) +
         theme_minimal())
 
-# >>> SLIDES 22 and 24 (RQ1: test set) -------------------------------
+# >>> SLIDES 21 and 23 (RQ1: test set) -------------------------------
 # First and only use of the 113 test samples.
 # 10.1-10.2 P(malignant) for each test sample, malignant if >= 0.5,
 #     confusion matrix: 70 benign correct, 42 malignant correct,
-#     1 false alarm, 0 missed -> Figure 11 and the formulas on slide 22.
-# 10.3-10.4 Test AUC 0.9997 (95% CI 0.9987-1), F1 0.988 -> slide 22.
+#     1 false alarm, 0 missed -> Figure 11 and the formulas on slide 21.
+# 10.3-10.4 Test AUC 0.9997 (95% CI 0.9987-1), F1 0.988 -> slide 21.
 # 10.5-10.6 Initial (no decay) vs tuned network on the test set:
 #     accuracy 0.9558 vs 0.9912, AUC 0.9777 vs 0.9997, ROC curves
-#     -> table and Figure 12 (slide 24).
+#     -> table and Figure 12 (slide 23).
 # ============================================================
 # 10. FINAL MODEL EVALUATION
 # ============================================================
@@ -1282,12 +1283,12 @@ print(ggroc(roc_models,
         theme(legend.position = "bottom") +
         coord_equal())
 
-# >>> SLIDES 23, 25 and Q&A (answering RQ1 carefully) ----------------
+# >>> SLIDES 22, 24 and Q&A (answering RQ1 carefully) ----------------
 # 11.1-11.2 are backup for the question "why not logistic regression?"
 #     (speaker notes on the Questions slide); they are not on a slide.
-# 11.3 -> slide 23: exact 95% CIs for test accuracy and sensitivity.
-# 11.4 -> slide 23: cut-off table from out-of-fold CV predictions.
-# 11.5 -> slide 25 (limitations): 20 random starts, with and without decay.
+# 11.3 -> slide 22: exact 95% CIs for test accuracy and sensitivity.
+# 11.4 -> slide 22: cut-off table from out-of-fold CV predictions.
+# 11.5 -> slide 24 (limitations): 20 random starts, with and without decay.
 # ============================================================
 # 11. ADDITIONAL ANALYSES FOR THE RESEARCH QUESTIONS
 # ============================================================
@@ -1400,7 +1401,7 @@ print(ggplot(data.frame(Model = rep(c("Neural network", "Logistic regression"), 
         theme_minimal() + theme(legend.position = "none"))
 
 # ------------------------------------------------------------
-# 11.3 SLIDE 23: how certain are the test results? Exact binomial CIs
+# 11.3 SLIDE 22: how certain are the test results? Exact binomial CIs
 #      112/113 -> 95.2-99.98%; 42/42 cancers -> 91.6-100%.
 # ------------------------------------------------------------
 cm <- nn_test_cm$table
@@ -1417,7 +1418,7 @@ uncertainty <- rbind(
 print(uncertainty, digits = 4)
 
 # ------------------------------------------------------------
-# 11.4 SLIDE 23: cut-off table. Sensitivity/specificity from the out-of-fold
+# 11.4 SLIDE 22: cut-off table. Sensitivity/specificity from the out-of-fold
 #      CV predictions of the chosen model (nn_tuned$pred), missed cancers and
 #      false alarms from the test set. Cut-off 0.5: CV sensitivity 0.947;
 #      cut-off 0.1: 0.982 with specificity 0.874.
@@ -1440,7 +1441,7 @@ threshold_table <- do.call(rbind, lapply(thresholds, function(t) {
 print(threshold_table, digits = 3)
 
 # ------------------------------------------------------------
-# 11.5 SLIDE 25 (limitations): how stable is the network across random
+# 11.5 SLIDE 24 (limitations): how stable is the network across random
 #      starting weights? Decay 0: 93.8-98.2% test accuracy, up to 4 missed
 #      cancers. Decay 1: 99.1% every time.
 # ------------------------------------------------------------
