@@ -340,12 +340,12 @@ if (file.exists("keras_grid.rds")) {
   cl <- makeCluster(max(1, min(4, detectCores() - 1)))
   clusterExport(cl, c("X", "y01", "cv_folds", "build_model", "cv_auc", "grid"))
   invisible(clusterEvalQ(cl, {
+    # 1 thread per process, so they don't compete (must be set before Python starts)
+    Sys.setenv(TF_NUM_INTRAOP_THREADS = "1", TF_NUM_INTEROP_THREADS = "1",
+               OMP_NUM_THREADS = "1", TF_CPP_MIN_LOG_LEVEL = "2")
     library(reticulate); library(keras3); library(pROC)
     py_require(python_version = "3.11")
     py_require("numpy<2", action = "remove")
-    tf <- import("tensorflow")              # 1 thread per process, so they don't compete
-    tf$config$threading$set_intra_op_parallelism_threads(1L)
-    tf$config$threading$set_inter_op_parallelism_threads(1L)
   }))
   res <- parLapply(cl, seq_len(nrow(grid)), function(i)
     cv_auc(as.integer(strsplit(grid$units[i], "-")[[1]]), grid$dropout[i]))
