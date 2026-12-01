@@ -355,8 +355,8 @@ aggregate(cv_auc ~ layers, grid, median)
 # and most 2-layer settings are lower) -> no real gain: stop, keep nn_tuned.
 
 # Figure 7
-ggplot(grid, aes(cv_auc, factor(units, levels = rev(unique(grid$units))),
-                 color = factor(dropout))) +
+grid$arch <- factor(grid$units, levels = rev(unique(grid$units)))
+ggplot(grid, aes(cv_auc, arch, color = factor(dropout))) +
   geom_vline(xintercept = max(nn_tuned$results$ROC), linetype = "dashed", color = "#c0392b") +
   geom_point(size = 3.4) +
   facet_grid(layers ~ ., scales = "free_y", space = "free_y", labeller = label_both) +
