@@ -330,8 +330,29 @@ cv_auc <- function(units, dropout) {
 grid <- expand.grid(units = c("8", "16", "32", "16-8", "16-16", "32-8", "32-16"),
                     dropout = c(0, 0.2, 0.4), stringsAsFactors = FALSE)
 grid$layers <- ifelse(grepl("-", grid$units), 2, 1)
-grid <- cbind(grid, t(mapply(function(u, d) cv_auc(as.integer(strsplit(u, "-")[[1]]), d),
-                             grid$units, grid$dropout)))
+
+# Faster: run the 21 settings in parallel (one R + Python process per core),
+# and save the result so it only has to run once.
+if (file.exists("keras_grid.rds")) {
+  grid <- readRDS("keras_grid.rds")
+} else {
+  library(parallel)
+  cl <- makeCluster(max(1, min(4, detectCores() - 1)))
+  clusterExport(cl, c("X", "y01", "cv_folds", "build_model", "cv_auc"))
+  invisible(clusterEvalQ(cl, {
+    library(reticulate); library(keras3); library(pROC)
+    py_require(python_version = "3.11")
+    py_require("numpy<2", action = "remove")
+    tf <- import("tensorflow")              # 1 thread per process, so they don't compete
+    tf$config$threading$set_intra_op_parallelism_threads(1L)
+    tf$config$threading$set_inter_op_parallelism_threads(1L)
+  }))
+  res <- parLapply(cl, seq_len(nrow(grid)), function(i)
+    cv_auc(as.integer(strsplit(grid$units[i], "-")[[1]]), grid$dropout[i]))
+  stopCluster(cl)
+  grid <- cbind(grid, do.call(rbind, res))
+  saveRDS(grid, "keras_grid.rds")         # delete this file to run it again
+}
 
 # Slide 18: best per depth and the stop rule
 best <- do.call(rbind, lapply(split(grid, grid$layers), function(g) g[which.max(g$cv_auc), ]))
