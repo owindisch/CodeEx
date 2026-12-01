@@ -56,9 +56,8 @@ build_model <- function(units, dropout = 0.2) {
   inputs <- keras_input(shape = ncol(X))
   x <- inputs
   for (u in units) {
-    x <- x |>
-      layer_dense(units = u, activation = "relu") |>
-      layer_dropout(rate = dropout)
+    x <- x |> layer_dense(units = u, activation = "relu")
+    if (dropout > 0) x <- x |> layer_dropout(rate = dropout)
   }
   outputs <- x |> layer_dense(units = 1, activation = "sigmoid")
   model <- keras_model(inputs, outputs)
@@ -75,7 +74,7 @@ build_model <- function(units, dropout = 0.2) {
 # ---------------------------------------------------------------------
 # For each fold: standardize with the fold's own training mean/SD,
 # train with early stopping, predict the held-out fold, compute AUC.
-cv_auc <- function(units) {
+cv_auc <- function(units, dropout = 0.2) {
   aucs <- numeric(length(cv_folds))
   epochs <- numeric(length(cv_folds))
   for (k in seq_along(cv_folds)) {
@@ -88,7 +87,7 @@ cv_auc <- function(units) {
     x_va <- scale(X[val, ], center = mu, scale = sdv)
 
     set_random_seed(123)                 # same starting weights each fold
-    model <- build_model(units)
+    model <- build_model(units, dropout)
 
     # Early stopping: 20% of the fold's training data is held back to
     # watch the validation loss; training stops when it has not
@@ -112,33 +111,35 @@ cv_auc <- function(units) {
 
 
 # ---------------------------------------------------------------------
-# 3. Add hidden layers one at a time; stop when the CV AUC stops improving
+# 3. Tune BOTH architectures, then compare the best of each
 # ---------------------------------------------------------------------
-architectures <- list(
-  "1 layer: 16"      = c(16),
-  "2 layers: 16-8"   = c(16, 8),
-  "3 layers: 16-8-4" = c(16, 8, 4)
+# One hidden layer:  8, 16 or 32 neurons
+# Two hidden layers: 16-8, 16-16, 32-8, 32-16
+# Dropout rate:      0, 0.2, 0.4
+grid <- rbind(
+  expand.grid(units = c("8", "16", "32"),              dropout = c(0, 0.2, 0.4), stringsAsFactors = FALSE),
+  expand.grid(units = c("16-8", "16-16", "32-8", "32-16"), dropout = c(0, 0.2, 0.4), stringsAsFactors = FALSE)
 )
+grid$layers <- ifelse(grepl("-", grid$units), 2, 1)
 
-results <- t(sapply(architectures, cv_auc))
-print(round(results, 4))
+res <- t(mapply(function(u, d) {
+  cv_auc(as.integer(strsplit(u, "-")[[1]]), d)[1:2]
+}, grid$units, grid$dropout))
+grid$cv_auc <- res[, 1]
+grid$sd     <- res[, 2]
+grid <- grid[order(-grid$cv_auc), ]
+print(grid, digits = 4)
 
-# Stop rule: keep the deeper model only if it beats the shallower one
-best <- 1
-for (i in 2:nrow(results)) {
-  if (results[i, "cv_auc"] > results[best, "cv_auc"]) {
-    best <- i
-  } else {
-    cat("Adding layer", i, "did not improve the CV AUC -> stop.\n")
-    break
-  }
+# Best setting per number of hidden layers
+best_per_depth <- do.call(rbind, lapply(split(grid, grid$layers), function(g) g[1, ]))
+print(best_per_depth, digits = 4)
+
+# Stop rule: keep the second layer only if its best CV AUC beats
+# the best one-layer network. Otherwise stop at one hidden layer.
+if (best_per_depth$cv_auc[2] > best_per_depth$cv_auc[1]) {
+  cat("Two hidden layers improve the CV AUC -> try a third layer next.\n")
+} else {
+  cat("The second layer does not improve the CV AUC -> stop, keep one hidden layer.\n")
 }
-cat("Chosen:", rownames(results)[best], "\n")
 
 # For comparison: our tuned nnet (size 5, decay 1) had CV AUC 0.9942.
-#
-# Expected (Python run, same folds):
-#   1 layer: 16        0.9941  SD 0.0059
-#   2 layers: 16-8     0.9903  SD 0.0087
-#   3 layers: 16-8-4   0.9938  SD 0.0067
-# -> the second layer does not help, so we stop at one hidden layer.
