@@ -289,9 +289,6 @@ aggregate(accuracy ~ decay, starts, range)   # decay 0: 93.8-98.2%, decay 1: 99.
 # keras3 is used (no install_keras() needed). TensorFlow needs Python 3.9-3.12.
 
 library(reticulate)
-library(keras3):
-#   reticulate::use_virtualenv("r-keras", required = TRUE)
-
 library(keras3)
 py_require(python_version = "3.11")       # TensorFlow has no Python 3.13 version
 py_require("numpy<2", action = "remove")  # avoid a version conflict
