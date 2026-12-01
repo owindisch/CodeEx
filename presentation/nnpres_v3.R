@@ -314,6 +314,7 @@ cv_auc <- function(units, dropout) {
   aucs <- sapply(cv_folds, function(trn) {
     val <- setdiff(seq_len(nrow(X)), trn)
     mu <- colMeans(X[trn, ]); s <- apply(X[trn, ], 2, sd)
+    clear_session()                  # fresh TensorFlow state for each network
     set_random_seed(123)
     model <- build_model(units, dropout)
     fit(model, scale(X[trn, ], mu, s), y01[trn], epochs = 300, batch_size = 32,
