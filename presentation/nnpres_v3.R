@@ -284,8 +284,11 @@ aggregate(accuracy ~ decay, starts, range)   # decay 0: 93.8-98.2%, decay 1: 99.
 # ============================================================
 # nnet allows only one hidden layer, so we use keras3 (TensorFlow from R).
 # Install once, then restart R:
-#   install.packages("keras3")
-#   keras3::install_keras()
+#   install.packages(c("reticulate", "keras3"))
+#   reticulate::install_python(version = "3.11")      # only if R finds no Python
+#   keras3::install_keras(python_version = "3.11")    # creates the "r-keras" env
+# If R later says "Python not found", run this before library(keras3):
+#   reticulate::use_virtualenv("r-keras", required = TRUE)
 
 library(keras3)
 
