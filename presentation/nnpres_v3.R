@@ -287,11 +287,8 @@ aggregate(accuracy ~ decay, starts, range)   # decay 0: 93.8-98.2%, decay 1: 99.
 #   install.packages(c("reticulate", "keras3"))
 # reticulate then downloads Python and TensorFlow by itself the first time
 # keras3 is used (no install_keras() needed). TensorFlow needs Python 3.9-3.12.
-
-library(reticulate)
-library(keras3)
-py_require(python_version = "3.11")       # TensorFlow has no Python 3.13 version
-py_require("numpy<2", action = "remove")  # avoid a version conflict
+# If keras_grid.rds (the saved results) is in the working directory, the
+# training is skipped and neither keras3 nor Python is needed.
 
 X  <- as.matrix(X_train)
 y01 <- y_train_binary
@@ -337,6 +334,10 @@ grid$layers <- ifelse(grepl("-", grid$units), 2, 1)
 if (file.exists("keras_grid.rds") && "cv_auc" %in% names(readRDS("keras_grid.rds"))) {
   grid <- readRDS("keras_grid.rds")
 } else {
+  library(reticulate)
+  library(keras3)
+  py_require(python_version = "3.11")       # TensorFlow has no Python 3.13 version
+  py_require("numpy<2", action = "remove")  # avoid a version conflict
   res <- lapply(seq_len(nrow(grid)), function(i) {
     r <- cv_auc(as.integer(strsplit(grid$units[i], "-")[[1]]), grid$dropout[i])
     cat(i, "/ 21:", grid$units[i], "dropout", grid$dropout[i], "CV AUC", round(r[1], 4), "\n")
