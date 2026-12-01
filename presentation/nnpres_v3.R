@@ -338,7 +338,7 @@ if (file.exists("keras_grid.rds")) {
 } else {
   library(parallel)
   cl <- makeCluster(max(1, min(4, detectCores() - 1)))
-  clusterExport(cl, c("X", "y01", "cv_folds", "build_model", "cv_auc"))
+  clusterExport(cl, c("X", "y01", "cv_folds", "build_model", "cv_auc", "grid"))
   invisible(clusterEvalQ(cl, {
     library(reticulate); library(keras3); library(pROC)
     py_require(python_version = "3.11")
