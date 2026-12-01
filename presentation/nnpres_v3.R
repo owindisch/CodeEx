@@ -333,7 +333,7 @@ grid$layers <- ifelse(grepl("-", grid$units), 2, 1)
 
 # Faster: run the 21 settings in parallel (one R + Python process per core),
 # and save the result so it only has to run once.
-if (file.exists("keras_grid.rds")) {
+if (file.exists("keras_grid.rds") && "cv_auc" %in% names(readRDS("keras_grid.rds"))) {
   grid <- readRDS("keras_grid.rds")
 } else {
   library(parallel)
