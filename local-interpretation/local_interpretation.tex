@@ -1,0 +1,423 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[round,authoryear]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newtcolorbox{keybox}[1][]{colback=blue!4,colframe=blue!50!black,fonttitle=\bfseries,title={#1}}
+\newtcolorbox{examplebox}[1][]{colback=gray!6,colframe=gray!60!black,fonttitle=\bfseries,title={#1}}
+
+\title{Interpretation of Black-Box Models:\\ Local Methods}
+\author{Seminar handout}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+This handout explains \emph{local} post-hoc interpretation of black-box machine-learning models: methods that explain a single prediction $f(x)$ rather than the model as a whole. It introduces the problem, compares local with global methods, and then covers example-based explanations, LIME and Shapley values. Credit scoring is used as the running example. The main sources are \citet{ribeiro2016a} and the two credit-scoring papers by \citet{martens2007} and \citet{crook2007}, with additional literature where needed.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{The problem and its relation to global methods}
+%======================================================================
+
+\subsection{Why black boxes are a problem}
+
+Highly accurate models such as support vector machines, random forests, gradient boosting and deep neural networks are hard for people to understand. \citet[p.~1466]{martens2007} describe this ``opacity'' as the downside of the models' strength: the ability to capture non-linearities ``is also its main weakness''. \citet{ribeiro2016a} give three reasons why interpretability matters:
+\begin{enumerate}
+  \item \textbf{Trust:} users need to know why they should act on a prediction.
+  \item \textbf{Debugging and improvement:} feature engineering, model selection, finding data leakage.
+  \item \textbf{Usability:} a stated rationale makes a prediction more useful to the end user.
+\end{enumerate}
+There is also a \textbf{legal and regulatory} reason. Under the US Equal Credit Opportunity Act, a lender must give the \emph{specific reasons} for rejecting a credit application \citep{martens2007,crook2007}. That reason concerns one applicant, which makes it a \emph{local} question.
+
+\subsection{Two ways to obtain interpretability}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}lLL@{}}
+\toprule
+\textbf{Approach} & \textbf{Idea} & \textbf{Examples} \\
+\midrule
+Interpretable by design & Only use models a person can read & Decision trees, rule lists, sparse linear models, GAMs \\
+Post-hoc, model-agnostic & Train any model, then explain it from outside by treating it as a function $f\colon\mathbb{R}^d\to\mathbb{R}$ & Global surrogates, PDP, LIME, Shapley values \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\citet{ribeiro2016a} argue for the model-agnostic approach. It is flexible in the \emph{model}, the \emph{explanation} and the \emph{representation} (for example, explaining in words even when the model uses word embeddings), and it makes switching and comparing models cheap. \citet{rudin2019} argues the opposite for high-stakes decisions: use interpretable models where they are just as accurate.
+
+\subsection{Global versus local}
+
+\begin{description}
+  \item[Global methods] explain how the model behaves \emph{overall}, across the whole input space.
+  \begin{itemize}
+    \item \emph{Global surrogate}: fit an interpretable model $g$ to the black box's predictions $f(x^{(i)})$. The ``pedagogical'' rule extraction of \citet{martens2007} (Trepan, G-REX) uses exactly this idea: the SVM is used as an oracle and rules are learned that copy its predictions; see also \citet{craven1996}.
+    \item \emph{Partial dependence plot} \citep{friedman2001}:
+    \begin{equation}
+      \hat f_S(x_S) \;=\; \frac{1}{n}\sum_{i=1}^{n} f\big(x_S,\, x_C^{(i)}\big),
+    \end{equation}
+    where $S$ is the feature(s) of interest and $C$ the remaining features. Further global methods are ALE plots \citep{apley2020} and permutation feature importance \citep{breiman2001,fisher2019}.
+  \end{itemize}
+  \item[Local methods] explain \emph{one} prediction $f(x)$ for one instance $x$: ``Why was \emph{this} applicant rejected?''
+\end{description}
+
+\begin{keybox}[Why local methods are needed]
+A very flexible model cannot be both accurate and simple to understand \emph{globally}, because of the limited ``perception budget'' of humans \citep{miller1956,ribeiro2016a}. \textbf{Near a single point, however, even a complex decision boundary is often close to simple, for example almost linear.} In the words of \citet{ribeiro2016a}, global explanations ``are often either not interpretable, or too simplistic to represent the original model'', while explaining individual predictions ``allows more accurate explanations while retaining model flexibility''.
+\end{keybox}
+
+\paragraph{How local and global connect.} Many global views are built from local pieces:
+\begin{itemize}
+  \item An \emph{ICE curve} \citep{goldstein2015} is local: $\hat f^{(i)}(x_S) = f(x_S, x_C^{(i)})$ for one instance $i$. The PDP is the average of the ICE curves.
+  \item SHAP summary and importance plots aggregate local Shapley values, for example $I_j = \frac{1}{n}\sum_i |\phi_j^{(i)}|$ \citep{lundberg2020}.
+  \item SP-LIME picks a small, non-redundant set of local explanations to describe the whole model \citep{ribeiro2016b}.
+\end{itemize}
+There is a catch, which \citet{ribeiro2016a} point out themselves: local explanations can be \emph{inconsistent with each other}, because a flexible model may use the same feature differently in different regions.
+
+%======================================================================
+\section{Example-based explanations}
+%======================================================================
+
+\textbf{Idea:} explain a prediction by pointing to particular \emph{data points} rather than feature weights. People reason naturally from cases: ``you were treated like these similar applicants.''
+
+\subsection{Counterfactual explanations}
+\citet{wachter2018} propose finding the \emph{smallest change} to $x$ that changes the prediction to a desired outcome $y'$:
+\begin{equation}
+  x^{\ast} \;=\; \arg\min_{x'} \;\max_{\lambda}\; \lambda\,\big(f(x') - y'\big)^2 \;+\; d(x, x'),
+\end{equation}
+where $d(\cdot,\cdot)$ is a distance, for example the L1 distance weighted by the inverse median absolute deviation of each feature, which tends to give sparse changes.
+
+\begin{examplebox}[Credit example]
+``Your loan would have been approved if your annual income had been \texteuro4{,}000 higher and you had one credit card fewer.''
+\end{examplebox}
+
+\noindent\textbf{+} Needs no access to the model's internals, is easy to act on, and fits well with requirements to give reasons (GDPR / ECOA).\\
+\textbf{--} There are often many valid counterfactuals (the ``Rashomon effect''). It may suggest changes that are impossible or not actionable (``be ten years younger''), so plausibility and feasibility constraints are needed.
+
+\subsection{Prototypes and criticisms}
+\emph{Prototypes} are typical instances of the data or of a class. \emph{Criticisms} are instances the prototypes do not represent well \citep[MMD-critic]{kim2016}. Explanation: ``the model treats you like this prototypical defaulter.'' This method is partly global, because it summarises the data and the model.
+
+\subsection{Influential instances}
+Which \emph{training} points mattered most for this prediction? \citet{koh2017} approximate how the loss at a test point $z_{\text{test}}$ changes when a training point $z$ is up-weighted by $\varepsilon$:
+\begin{equation}
+  \mathcal{I}(z, z_{\text{test}}) \;=\; -\,\nabla_\theta L(z_{\text{test}},\hat\theta)^{\top}\, H_{\hat\theta}^{-1}\, \nabla_\theta L(z,\hat\theta),
+\end{equation}
+where $H_{\hat\theta}$ is the Hessian of the training loss. This is useful for debugging, for example finding mislabelled or poisoned data. Strictly, this method needs gradients, so it is not fully model-agnostic. The model-agnostic alternative is to retrain without $z$, which is more expensive.
+
+\subsection{Nearest neighbours and case-based reasoning}
+Show the $k$ most similar training cases and what happened to them. This only explains the black box well if the neighbours are similar \emph{in the way the model sees them}.
+
+\paragraph{Overall.} Example-based methods are intuitive and need little technical knowledge. They work best when the instances themselves are meaningful to a person (images, text, a customer profile) and less well with high-dimensional tabular data. They do not say \emph{which features} caused the prediction.
+
+%======================================================================
+\section{Local interpretable model-agnostic explanations (LIME)}
+%======================================================================
+
+\textbf{Idea:} a simple model $g$ cannot copy $f$ everywhere, but it can copy $f$ \emph{near} $x$. LIME fits a \emph{local surrogate} \citep{ribeiro2016a,ribeiro2016b}.
+
+\subsection{Formal definition}
+Let $x\in\mathbb{R}^d$ be the original representation of the instance and $x'\in\{0,1\}^{d'}$ its \emph{interpretable representation} (words present/absent, superpixels on/off, binned features). The explanation is
+\begin{equation}\label{eq:lime}
+  \xi(x) \;=\; \arg\min_{g\in G}\; \mathcal{L}(f, g, \pi_x) \;+\; \Omega(g),
+\end{equation}
+where
+\begin{itemize}
+  \item $G$ is a family of interpretable models (sparse linear models, short trees, rule lists);
+  \item $\mathcal{L}(f,g,\pi_x)$ measures how \emph{unfaithful} $g$ is to $f$ in the neighbourhood of $x$ (local fidelity);
+  \item $\pi_x(z)$ is a proximity measure that defines the neighbourhood;
+  \item $\Omega(g)$ is the complexity of $g$, for example the number of non-zero coefficients. This term controls interpretability.
+\end{itemize}
+Equation~\eqref{eq:lime} trades off \textbf{fidelity against interpretability}. In the standard implementation \citep{ribeiro2016b}, with linear $g(z') = w^\top z'$,
+\begin{equation}
+  \mathcal{L}(f,g,\pi_x) \;=\; \sum_{z,z'\in\mathcal{Z}} \pi_x(z)\,\big(f(z) - g(z')\big)^2,
+  \qquad
+  \pi_x(z) \;=\; \exp\!\left(-\frac{D(x,z)^2}{\sigma^2}\right),
+\end{equation}
+with a distance $D$ (cosine distance for text, Euclidean distance for images and tabular data), kernel width $\sigma$, and $\mathcal{Z}$ the set of perturbed samples.
+
+\subsection{Algorithm}
+\begin{enumerate}
+  \item Pick the instance $x$ to explain and map it to its interpretable representation $x'$.
+  \item \textbf{Perturb:} draw samples $z'$ around $x'$ (for example, by switching components off) and map them back to $z$.
+  \item Obtain the black-box predictions $f(z)$.
+  \item \textbf{Weight} each sample by its proximity $\pi_x(z)$.
+  \item Fit a weighted, sparse linear model with $K$ features (K-Lasso). Its coefficients $w$ are the explanation.
+\end{enumerate}
+
+\begin{center}
+\begin{tikzpicture}
+  % true (unknown) decision function f: blue below the boundary, pink above
+  \fill[pink!45] (0,0) rectangle (8,4.6);
+  \fill[blue!15] (0,0) -- plot[smooth] coordinates {(0.00,3.405) (0.20,3.207) (0.40,2.938) (0.60,2.641) (0.80,2.364) (1.00,2.142) (1.20,1.993) (1.40,1.912) (1.60,1.880) (1.80,1.866) (2.00,1.837) (2.20,1.774) (2.40,1.671) (2.60,1.544) (2.80,1.422) (3.00,1.343) (3.20,1.344) (3.40,1.448) (3.60,1.658) (3.80,1.955) (4.00,2.300) (4.20,2.645) (4.40,2.942) (4.60,3.152) (4.80,3.256) (5.00,3.257) (5.20,3.178) (5.40,3.056) (5.60,2.929) (5.80,2.826) (6.00,2.763) (6.20,2.734) (6.40,2.720) (6.60,2.688) (6.80,2.607) (7.00,2.458) (7.20,2.236) (7.40,1.959) (7.60,1.662) (7.80,1.393) (8.00,1.195)} -- (8,0) -- cycle;
+  \draw[gray!60] plot[smooth] coordinates {(0.00,3.405) (0.20,3.207) (0.40,2.938) (0.60,2.641) (0.80,2.364) (1.00,2.142) (1.20,1.993) (1.40,1.912) (1.60,1.880) (1.80,1.866) (2.00,1.837) (2.20,1.774) (2.40,1.671) (2.60,1.544) (2.80,1.422) (3.00,1.343) (3.20,1.344) (3.40,1.448) (3.60,1.658) (3.80,1.955) (4.00,2.300) (4.20,2.645) (4.40,2.942) (4.60,3.152) (4.80,3.256) (5.00,3.257) (5.20,3.178) (5.40,3.056) (5.60,2.929) (5.80,2.826) (6.00,2.763) (6.20,2.734) (6.40,2.720) (6.60,2.688) (6.80,2.607) (7.00,2.458) (7.20,2.236) (7.40,1.959) (7.60,1.662) (7.80,1.393) (8.00,1.195)};
+  % perturbed samples, coloured by f, size ~ proximity weight
+  \fill[red!70!black] (3.3,2.9) circle (0.092);
+  \fill[blue!70!black] (3.6,1.6) circle (0.101);
+  \fill[red!70!black] (4.5,3.4) circle (0.072);
+  \fill[blue!70!black] (4.7,2.0) circle (0.105);
+  \fill[red!70!black] (3.1,1.9) circle (0.088);
+  \fill[red!70!black] (4.2,3.0) circle (0.107);
+  \fill[red!70!black] (3.8,2.2) circle (0.136);
+  \fill[blue!70!black] (4.4,1.5) circle (0.095);
+  \fill[red!70!black] (3.5,2.6) circle (0.118);
+  \fill[blue!70!black] (4.6,2.7) circle (0.108);
+  \fill[blue!70!black] (3.4,1.1) circle (0.063);
+  \fill[blue!70!black] (4.1,1.9) circle (0.128);
+  \fill[red!70!black] (3.9,3.4) circle (0.079);
+  \fill[red!70!black] (5.2,3.6) circle (0.044);
+  \fill[red!70!black] (2.7,2.3) circle (0.066);
+  \fill[blue!70!black] (5.6,2.0) circle (0.049);
+  \fill[red!70!black] (2.4,3.4) circle (0.039);
+  \fill[blue!70!black] (1.5,1.2) circle (0.031);
+  \fill[blue!70!black] (6.6,1.2) circle (0.031);
+  \fill[red!70!black] (6.8,3.9) circle (0.030);
+  \fill[red!70!black] (1.0,3.9) circle (0.030);
+  \fill[blue!70!black] (0.6,2.0) circle (0.030);
+  \fill[red!70!black] (7.4,2.8) circle (0.030);
+  \fill[blue!70!black] (2.0,0.6) circle (0.031);
+  \fill[red!70!black] (5.9,4.2) circle (0.031);
+  \fill[blue!70!black] (7.2,0.5) circle (0.030);
+  \fill[red!70!black] (1.2,2.9) circle (0.030);
+  % instance and local linear explanation (tangent to the boundary at x)
+  \draw[dashed,very thick] (3.1,0.707) -- (4.9,3.893);
+  \node[red,font=\bfseries\Large] at (4,2.400) {$\times$};
+  % legend
+  \node[font=\small,align=left,anchor=west] at (8.2,3.7) {pink/blue regions: complex $f$\\(unknown to LIME)};
+  \node[font=\small,align=left,anchor=west] at (8.2,2.4) {{\color{red}$\times$}: instance $x$\\dots: perturbed samples $z$,\\size $\propto \pi_x(z)$};
+  \node[font=\small,align=left,anchor=west] at (8.2,0.9) {dashed: explanation $g$,\\faithful only near $x$};
+\end{tikzpicture}
+
+\small Illustration of the LIME intuition, following Figure~1 in \citet{ribeiro2016a}.
+\end{center}
+
+\citet[Fig.~2]{ribeiro2016a} explain the sentence ``This is not bad.''\ for a logistic regression on unigrams and for an LSTM on sentence embeddings, in the \emph{same} word-weight format. For the LSTM, both ``not'' and ``bad'' get positive weight, because only their combination produces the positive prediction. This shows how LIME makes very different models comparable.
+
+\begin{examplebox}[Credit example (illustrative)]
+$\hat P(\text{default}\mid x) = 0.40$. Pushing it up: debt ratio $>40\%$ ($+0.18$), two late payments ($+0.07$). Pulling it down: income $>\,$\texteuro50k ($-0.06$).
+\end{examplebox}
+
+\subsection{Strengths and weaknesses}
+\textbf{Strengths}
+\begin{itemize}
+  \item Works with \emph{any} model; the explanation format stays the same when you change models.
+  \item You choose the type of explanation ($G$) and how complex it may be ($\Omega$).
+  \item Works for text, images and tabular data, thanks to the interpretable representation $x'$.
+\end{itemize}
+\textbf{Weaknesses}
+\begin{itemize}
+  \item How to define the neighbourhood ($\sigma$, $D$) is unclear, and the result is sensitive to this choice \citep{molnar2022}.
+  \item \emph{Instability:} two very similar points can get very different explanations, and repeated runs can differ because of random sampling \citep{alvarez2018}.
+  \item \emph{Unrealistic samples:} features are perturbed independently, so correlations are ignored (``age 20, 30 years of work experience'').
+  \item \emph{Can be manipulated:} a model can be built to behave differently on LIME's off-distribution samples and so hide its bias \citep{slack2020}.
+  \item No theoretical guarantee about how credit is split between features. Shapley values address this.
+\end{itemize}
+A related method is \textbf{Anchors} \citep{ribeiro2018}. It gives local \emph{if-then rules} $A$ with a precision guarantee, $\mathbb{E}_{z\sim\mathcal{D}(z\mid A)}\big[\mathbb{1}\{f(z)=f(x)\}\big] \ge \tau$, for example ``IF debt ratio $>40\%$ AND late payments $\ge 2$ THEN reject (precision 95\%)''.
+
+%======================================================================
+\section{Shapley values}
+%======================================================================
+
+\subsection{Idea from cooperative game theory}
+Shapley values come from \citet{shapley1953}. They were first applied to explaining predictions by \citet{strumbelj2010,strumbelj2014} and \citet{lundberg2017}. The analogy is:
+\begin{itemize}
+  \item the ``game'' is the prediction for instance $x$;
+  \item the ``players'' are the feature values $x_1,\dots,x_p$;
+  \item the ``payout'' is $f(x) - \mathbb{E}[f(X)]$, the difference between this prediction and the average prediction.
+\end{itemize}
+\textbf{Question:} how should the payout be split \emph{fairly} among the features?
+
+\subsection{Definition}
+Let $F=\{1,\dots,p\}$ be the set of features. The value function $v(S)$ is the expected prediction when only the features in $S\subseteq F$ are known:
+\begin{align}
+  v(S) &\;=\; \mathbb{E}\big[f(x_S, X_{\bar S})\big] && \text{(interventional), or}\\
+  v(S) &\;=\; \mathbb{E}\big[f(X)\mid X_S = x_S\big] && \text{(conditional)}.
+\end{align}
+The Shapley value of feature $j$ is its \textbf{average marginal contribution over all coalitions} of the other features:
+\begin{equation}\label{eq:shapley}
+  \boxed{\;\phi_j \;=\; \sum_{S\subseteq F\setminus\{j\}} \frac{|S|!\,\big(p-|S|-1\big)!}{p!}\,\Big[v\big(S\cup\{j\}\big) - v(S)\Big]\;}
+\end{equation}
+Equivalently, $\phi_j$ is the average of $v(\text{Pre}_j^{\sigma}\cup\{j\}) - v(\text{Pre}_j^{\sigma})$ over all $p!$ orderings $\sigma$ of the features, where $\text{Pre}_j^{\sigma}$ is the set of features that come before $j$ in $\sigma$.
+
+\subsection{Worked toy example}
+\begin{examplebox}[Two features, $\hat P(\text{default})$]
+Suppose
+\[
+  v(\varnothing) = 0.30,\quad v(\{\text{Inc}\}) = 0.20,\quad v(\{\text{Debt}\}) = 0.45,\quad v(\{\text{Inc},\text{Debt}\}) = f(x) = 0.40.
+\]
+With $p=2$, both coalition weights equal $\tfrac12$:
+\begin{align*}
+  \phi_{\text{Inc}}  &= \tfrac12\big[(0.20-0.30) + (0.40-0.45)\big] = -0.075,\\
+  \phi_{\text{Debt}} &= \tfrac12\big[(0.45-0.30) + (0.40-0.20)\big] = +0.175.
+\end{align*}
+Check: $\phi_{\text{Inc}} + \phi_{\text{Debt}} = 0.10 = f(x) - v(\varnothing)$. The explanation adds up exactly to the difference from the average.
+\end{examplebox}
+
+\subsection{Axioms}
+Shapley values are the \emph{only} attribution that satisfies all four of the following:
+\begin{enumerate}
+  \item \textbf{Efficiency:} $\displaystyle\sum_{j=1}^{p}\phi_j = f(x) - \mathbb{E}[f(X)]$.
+  \item \textbf{Symmetry:} if $v(S\cup\{j\}) = v(S\cup\{k\})$ for all $S\subseteq F\setminus\{j,k\}$, then $\phi_j=\phi_k$.
+  \item \textbf{Dummy:} if $v(S\cup\{j\}) = v(S)$ for all $S$, then $\phi_j = 0$.
+  \item \textbf{Additivity:} for $f = f_1 + f_2$, $\phi_j(f) = \phi_j(f_1) + \phi_j(f_2)$. This is useful for ensembles such as random forests.
+\end{enumerate}
+This theoretical foundation is the main advantage over LIME, especially where explanations must be defensible, for example under a ``right to explanation''.
+
+\subsection{Computation in practice}
+An exact computation needs $2^{p}$ coalitions per feature, which is infeasible for large $p$.
+\begin{itemize}
+  \item \textbf{Monte-Carlo sampling} \citep{strumbelj2014}: draw $M$ random orderings and/or background instances $z^{(m)}$ and average
+  \begin{equation}
+    \hat\phi_j = \frac{1}{M}\sum_{m=1}^{M}\Big[f\big(x_{+j}^{(m)}\big) - f\big(x_{-j}^{(m)}\big)\Big],
+  \end{equation}
+  where $x_{\pm j}^{(m)}$ takes the features before $j$ in the ordering (with or without $j$ itself) from $x$ and the rest from $z^{(m)}$.
+  \item \textbf{SHAP} \citep{lundberg2017} brings several methods together in one framework. It writes the explanation as an additive model $g(z') = \phi_0 + \sum_{j=1}^{M}\phi_j z'_j$ with $z'\in\{0,1\}^M$.
+  \begin{itemize}
+    \item \textbf{KernelSHAP} is LIME (Eq.~\ref{eq:lime}) with $\Omega(g)=0$ and the \emph{Shapley kernel}
+    \begin{equation}
+      \pi_x(z') \;=\; \frac{M-1}{\binom{M}{|z'|}\;|z'|\;\big(M-|z'|\big)}.
+    \end{equation}
+    With this choice, the weighted linear regression returns exactly the Shapley values. \textbf{LIME and Shapley values are therefore connected.}
+    \item \textbf{TreeSHAP} \citep{lundberg2020} gives exact values in polynomial time for tree ensembles.
+  \end{itemize}
+  \item Global views built from local values: SHAP summary plots, dependence plots, and mean $|\phi_j|$ importance.
+\end{itemize}
+
+\subsection{Weaknesses}
+\begin{itemize}
+  \item Computationally expensive, so approximations are needed, and these introduce variance.
+  \item \emph{Correlated features:} the interventional value function evaluates $f$ on unrealistic combinations, the same problem LIME has. Conditional estimators fix this but change the meaning of the values \citep{aas2021}.
+  \item Not sparse: every feature gets a value, so explanations can be long.
+  \item Shows \emph{attribution}, not what to change. It is not a counterfactual.
+  \item Can also be fooled \citep{slack2020}. \citet{kumar2020} discuss further conceptual problems.
+\end{itemize}
+
+%======================================================================
+\section{Conclusion and summary}
+%======================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lLLL@{}}
+\toprule
+ & \textbf{Example-based} & \textbf{LIME} & \textbf{Shapley / SHAP} \\
+\midrule
+Explanation is a \dots & data point (counterfactual, prototype, influential case) & weights of a local surrogate $g$ & fair split of $f(x)-\mathbb{E}[f(X)]$ \\
+Main question & ``What would need to change?'' / ``Which cases is this like?'' & ``What does $f$ look like near $x$?'' & ``How much did each feature contribute?'' \\
+Theory & optimisation / distance-based & heuristic (fidelity $+$ complexity) & axiomatic (efficiency, symmetry, dummy, additivity) \\
+Cost & medium & low--medium & high (approximations) \\
+Main weaknesses & many possible answers, plausibility & neighbourhood choice, instability & cost, correlated features \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{keybox}[Key points]
+\begin{enumerate}[leftmargin=*]
+  \item Local methods explain \textbf{one prediction}. This is often what users and regulators actually need, for example the reason a credit application was rejected.
+  \item They work because \textbf{a complex model is often simple when viewed locally}. Global surrogates, such as the rule extraction of \citet{martens2007}, must give up either fidelity or simplicity.
+  \item Local and global methods are \textbf{complementary}. Aggregating local explanations (ICE $\to$ PDP, SHAP $\to$ importance, SP-LIME) gives a global view.
+  \item Every post-hoc explanation is only an \textbf{approximation} of the model. It can be unstable or manipulated, so its fidelity and robustness should be checked. For high-stakes decisions, consider using interpretable models where they are just as accurate \citep{rudin2019}.
+\end{enumerate}
+\end{keybox}
+
+%======================================================================
+\begin{thebibliography}{99}
+\small
+\providecommand{\natexlab}[1]{#1}
+
+\bibitem[Aas et~al.(2021)]{aas2021}
+Aas, K., Jullum, M., \& L{\o}land, A. (2021). Explaining individual predictions when features are dependent: More accurate approximations to Shapley values. \emph{Artificial Intelligence}, 298, 103502.
+
+\bibitem[Alvarez-Melis and Jaakkola(2018)]{alvarez2018}
+Alvarez-Melis, D., \& Jaakkola, T. (2018). On the robustness of interpretability methods. \emph{ICML Workshop on Human Interpretability in Machine Learning}. arXiv:1806.08049.
+
+\bibitem[Apley and Zhu(2020)]{apley2020}
+Apley, D.~W., \& Zhu, J. (2020). Visualizing the effects of predictor variables in black box supervised learning models. \emph{Journal of the Royal Statistical Society: Series B}, 82(4), 1059--1086.
+
+\bibitem[Breiman(2001)]{breiman2001}
+Breiman, L. (2001). Random forests. \emph{Machine Learning}, 45, 5--32.
+
+\bibitem[Craven and Shavlik(1996)]{craven1996}
+Craven, M.~W., \& Shavlik, J.~W. (1996). Extracting tree-structured representations of trained networks. \emph{Advances in Neural Information Processing Systems 8}, 24--30.
+
+\bibitem[Crook et~al.(2007)]{crook2007}
+Crook, J.~N., Edelman, D.~B., \& Thomas, L.~C. (2007). Recent developments in consumer credit risk assessment. \emph{European Journal of Operational Research}, 183(3), 1447--1465.
+
+\bibitem[Fisher et~al.(2019)]{fisher2019}
+Fisher, A., Rudin, C., \& Dominici, F. (2019). All models are wrong, but many are useful: Learning a variable's importance by studying an entire class of prediction models simultaneously. \emph{Journal of Machine Learning Research}, 20(177), 1--81.
+
+\bibitem[Friedman(2001)]{friedman2001}
+Friedman, J.~H. (2001). Greedy function approximation: A gradient boosting machine. \emph{Annals of Statistics}, 29(5), 1189--1232.
+
+\bibitem[Goldstein et~al.(2015)]{goldstein2015}
+Goldstein, A., Kapelner, A., Bleich, J., \& Pitkin, E. (2015). Peeking inside the black box: Visualizing statistical learning with plots of individual conditional expectation. \emph{Journal of Computational and Graphical Statistics}, 24(1), 44--65.
+
+\bibitem[Kim et~al.(2016)]{kim2016}
+Kim, B., Khanna, R., \& Koyejo, O. (2016). Examples are not enough, learn to criticize! Criticism for interpretability. \emph{Advances in Neural Information Processing Systems 29}.
+
+\bibitem[Koh and Liang(2017)]{koh2017}
+Koh, P.~W., \& Liang, P. (2017). Understanding black-box predictions via influence functions. \emph{Proceedings of the 34th International Conference on Machine Learning (ICML)}.
+
+\bibitem[Kumar et~al.(2020)]{kumar2020}
+Kumar, I.~E., Venkatasubramanian, S., Scheidegger, C., \& Friedler, S. (2020). Problems with Shapley-value-based explanations as feature importance measures. \emph{Proceedings of the 37th International Conference on Machine Learning (ICML)}.
+
+\bibitem[Lundberg and Lee(2017)]{lundberg2017}
+Lundberg, S.~M., \& Lee, S.-I. (2017). A unified approach to interpreting model predictions. \emph{Advances in Neural Information Processing Systems 30}.
+
+\bibitem[Lundberg et~al.(2020)]{lundberg2020}
+Lundberg, S.~M., Erion, G., Chen, H., DeGrave, A., Prutkin, J.~M., Nair, B., Katz, R., Himmelfarb, J., Bansal, N., \& Lee, S.-I. (2020). From local explanations to global understanding with explainable AI for trees. \emph{Nature Machine Intelligence}, 2, 56--67.
+
+\bibitem[Martens et~al.(2007)]{martens2007}
+Martens, D., Baesens, B., Van~Gestel, T., \& Vanthienen, J. (2007). Comprehensible credit scoring models using rule extraction from support vector machines. \emph{European Journal of Operational Research}, 183(3), 1466--1476. doi:10.1016/j.ejor.2006.04.051.
+
+\bibitem[Miller(1956)]{miller1956}
+Miller, G.~A. (1956). The magical number seven, plus or minus two: Some limits on our capacity for processing information. \emph{Psychological Review}, 63(2), 81--97.
+
+\bibitem[Molnar(2022)]{molnar2022}
+Molnar, C. (2022). \emph{Interpretable Machine Learning: A Guide for Making Black Box Models Explainable} (2nd ed.). \url{https://christophm.github.io/interpretable-ml-book/}.
+
+\bibitem[Ribeiro et~al.(2016a)]{ribeiro2016a}
+Ribeiro, M.~T., Singh, S., \& Guestrin, C. (2016a). Model-agnostic interpretability of machine learning. \emph{ICML Workshop on Human Interpretability in Machine Learning (WHI 2016)}. arXiv:1606.05386.
+
+\bibitem[Ribeiro et~al.(2016b)]{ribeiro2016b}
+Ribeiro, M.~T., Singh, S., \& Guestrin, C. (2016b). ``Why should I trust you?'': Explaining the predictions of any classifier. \emph{Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining}, 1135--1144.
+
+\bibitem[Ribeiro et~al.(2018)]{ribeiro2018}
+Ribeiro, M.~T., Singh, S., \& Guestrin, C. (2018). Anchors: High-precision model-agnostic explanations. \emph{Proceedings of the AAAI Conference on Artificial Intelligence}, 32(1).
+
+\bibitem[Rudin(2019)]{rudin2019}
+Rudin, C. (2019). Stop explaining black box machine learning models for high stakes decisions and use interpretable models instead. \emph{Nature Machine Intelligence}, 1, 206--215.
+
+\bibitem[Shapley(1953)]{shapley1953}
+Shapley, L.~S. (1953). A value for $n$-person games. In H.~W. Kuhn \& A.~W. Tucker (Eds.), \emph{Contributions to the Theory of Games II} (pp.~307--317). Princeton University Press.
+
+\bibitem[Slack et~al.(2020)]{slack2020}
+Slack, D., Hilgard, S., Jia, E., Singh, S., \& Lakkaraju, H. (2020). Fooling LIME and SHAP: Adversarial attacks on post hoc explanation methods. \emph{Proceedings of the AAAI/ACM Conference on AI, Ethics, and Society (AIES)}, 180--186.
+
+\bibitem[{\v S}trumbelj and Kononenko(2010)]{strumbelj2010}
+{\v S}trumbelj, E., \& Kononenko, I. (2010). An efficient explanation of individual classifications using game theory. \emph{Journal of Machine Learning Research}, 11, 1--18.
+
+\bibitem[{\v S}trumbelj and Kononenko(2014)]{strumbelj2014}
+{\v S}trumbelj, E., \& Kononenko, I. (2014). Explaining prediction models and individual predictions with feature contributions. \emph{Knowledge and Information Systems}, 41(3), 647--665.
+
+\bibitem[Wachter et~al.(2018)]{wachter2018}
+Wachter, S., Mittelstadt, B., \& Russell, C. (2018). Counterfactual explanations without opening the black box: Automated decisions and the GDPR. \emph{Harvard Journal of Law \& Technology}, 31(2), 841--887.
+
+\end{thebibliography}
+
+\end{document}
