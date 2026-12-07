@@ -103,7 +103,7 @@ lime_c$results; lime_w$results
 
 # 1. Introduction
 
-The car and public transport (PT) differ in important ways. For commuters, they differ in travel time, flexibility and cost. For a city, they differ in congestion, emissions and the use of public space. A municipality therefore benefits from knowing why people choose one over the other. This shows which measures could change the choice, and where. The municipality of Oslo provided data on 2,357 commuters. Their choice is predicted here with a *random forest*. Such a model is often accurate, but it is a "black box". It does not show how it reaches a prediction. This report therefore uses *local interpretation methods*. They explain the predictions for individual commuters. It answers: *Which trip and person characteristics drive the predicted mode choice, and why is the model right for some commuters and wrong for others?*
+The car and public transport (PT) differ in important ways. For commuters, they differ in travel time, flexibility and cost. For a city, they differ in congestion, emissions and the use of public space. A municipality therefore benefits from knowing why people choose one over the other. This shows which measures could change the choice, and where. The municipality of Oslo provided data on 2,357 commuters. Their choice is predicted here with a *random forest*. Such a model is often accurate, but it is a "black box". It does not show how it reaches a prediction. This report therefore uses *local interpretation methods*. They explain the predictions for individual commuters. The report answers: *Which trip and person characteristics drive the predicted mode choice, and why is the model right for some commuters and wrong for others?*
 
 # 2. Data and Methods
 
