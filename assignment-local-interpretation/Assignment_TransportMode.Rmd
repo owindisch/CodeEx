@@ -1,0 +1,230 @@
+---
+title: "Case: Commuting by Car or Public Transport in Oslo (Local Interpretation of Random Forests)"
+author: Olivia Windisch
+date: "December, 2026"
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{makecell}
+  - \usepackage{listings}
+  - \usepackage{float}
+  - \usepackage{titling}
+  - \setlength{\droptitle}{-2.5cm}
+  - \usepackage{titlesec}
+  - \titlespacing*{\section}{0pt}{1.6ex plus 0.5ex}{0.8ex}
+  - \setlength{\intextsep}{4pt}
+output:
+  pdf_document:
+    latex_engine: xelatex
+    fig_crop: false
+subtitle: FEM11152 – Data Science for Marketing Analytics
+fontsize: 11pt
+geometry: "hmargin=2cm, vmargin=1.7cm"
+editor_options:
+  chunk_output_type: inline
+urlcolor: blue
+linkcolor: red
+---
+
+<!--
+SKETCH / TODO (delete before handing in)
+- install.packages(c("randomForest", "iml", "ggplot2", "gridExtra", "glmnet", "gower"))
+  (glmnet + gower are needed by iml::LocalModel = LIME)
+- Knit once. Numbers written as `r ...` fill in automatically;
+  replace every "XX" with what the output shows.
+- Page limit: 2 pages main text (excl. references). No Appendix A:
+  both figures stay in the text. Appendix B (code) max 3 pages.
+- If the test set happens to contain no wrong prediction, change the seed
+  or the test size (see chunk "select observations").
+-->
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.align = "center", fig.pos = "H")
+```
+```{r data, include=FALSE}
+library(randomForest); library(iml); library(ggplot2); library(gridExtra)
+setwd("C:/Users/Gebruiker/OneDrive - Erasmus University Rotterdam/Seminar DSMA/Local Interpretation")
+load("TransportModeSweden.RData")
+str(data)                       # check object name: ls() if it is not called "data"
+data$mode <- factor(data$mode, levels = c(0, 1), labels = c("PT", "Car"))
+share_car <- mean(data$mode == "Car")
+```
+```{r data split, include=FALSE}
+# small stratified test set: local methods only need a few observations
+set.seed(123)
+n_test <- 100
+test_rows <- unlist(lapply(split(seq_len(nrow(data)), data$mode),
+                           function(rows) sample(rows, round(n_test * length(rows) / nrow(data)))))
+train <- data[-test_rows, ]
+test  <- data[test_rows, ]
+X_train <- train[, names(train) != "mode"]
+X_test  <- test[,  names(test)  != "mode"]
+```
+```{r random forest, include=FALSE}
+set.seed(123)
+rf <- randomForest(mode ~ ., data = train, ntree = 500)
+acc_oob  <- 1 - rf$err.rate[rf$ntree, "OOB"]          # accuracy on out-of-bag training data
+p_test   <- predict(rf, test, type = "prob")[, "Car"]  # P(car)
+pred_test <- predict(rf, test, type = "class")
+correct  <- pred_test == test$mode
+acc_test <- mean(correct)
+acc_baseline <- max(mean(test$mode == "Car"), mean(test$mode == "PT"))
+table(Predicted = pred_test, Actual = test$mode)
+```
+```{r shapley test set, include=FALSE}
+predictor <- Predictor$new(rf, data = X_train, y = train$mode,
+                           predict.function = function(m, d) predict(m, d, type = "prob")[, "Car"])
+set.seed(123)
+shap <- Shapley$new(predictor, x.interest = X_test[1, ], sample.size = 100)
+phi_all <- do.call(rbind, lapply(seq_len(nrow(X_test)), function(i) {
+  shap$explain(X_test[i, ])
+  cbind(id = i, shap$results[, c("feature", "phi")])
+}))
+imp_local <- aggregate(phi ~ feature, data = transform(phi_all, phi = abs(phi)), FUN = mean)
+imp_local <- imp_local[order(-imp_local$phi), ]
+imp_local
+```
+```{r select observations, include=FALSE}
+# obs_c: most confident correct prediction; obs_w: most confident wrong prediction
+conf <- abs(p_test - 0.5)
+obs_c <- which(correct)[which.max(conf[correct])]
+obs_w <- which(!correct)[which.max(conf[!correct])]
+test[c(obs_c, obs_w), ]; p_test[c(obs_c, obs_w)]
+avg_pred <- mean(predict(rf, train, type = "prob")[, "Car"])
+set.seed(123)
+shap_c <- Shapley$new(predictor, x.interest = X_test[obs_c, ], sample.size = 200)
+shap_w <- Shapley$new(predictor, x.interest = X_test[obs_w, ], sample.size = 200)
+# robustness check with LIME (k = 3 variables)
+lime_c <- LocalModel$new(predictor, x.interest = X_test[obs_c, ], k = 3)
+lime_w <- LocalModel$new(predictor, x.interest = X_test[obs_w, ], k = 3)
+lime_c$results; lime_w$results
+```
+
+# 1. Introduction
+
+Car traffic causes congestion and emissions, so the municipality of Oslo wants to know what makes people choose the car instead of public transport (PT) for their daily commute. Data on 2,357 commuters are used to predict this choice with a *random forest*. Such a model is often accurate, but it is a "black box": it does not show how it reaches a prediction. This report therefore uses *local interpretation methods* to explain the predictions for individual commuters. It answers: *Which trip and person characteristics drive the predicted mode choice, and why is the model right for some commuters and wrong for others?*
+
+# 2. Data and Methods
+
+**Data.** For each commuter, the data contain the chosen mode (`r round(100*share_car, 1)`% chose the car) and thirteen predictors: travel time by PT and by car and their ratio, whether the PT trip has one or more transfers, a walk of over 500 m to the stop, a wait of over five minutes at a transfer, a high-frequency service (more than eight departures per hour), a distance above 20 km, and the commuter's income, education, gender and age. A stratified random test set of `r n_test` commuters is held out; the remaining `r nrow(train)` form the training set.
+
+**Random forest.** A random forest (Breiman, 2001) averages many classification trees, each grown on a bootstrap sample of the training data, with only a random subset of the predictors considered at each split. This makes it more accurate and stable than one tree, but it can no longer be read as a set of rules. Here it uses 500 trees and gives each commuter $x$ a predicted probability $f(x) = \hat P(\text{car} \mid x)$.
+
+**Local interpretation.** *Global* methods describe how a model behaves on average over all observations. *Local* methods explain one prediction $f(x)$. Even when a model is too complex to understand as a whole, its behaviour close to one observation is often simple (Ribeiro et al., 2016a). The methods are *model-agnostic*: they only feed inputs to the model and look at its predictions, so they work for any black box (Molnar, 2022).
+
+The main method used here is *Shapley values*, from cooperative game theory (Shapley, 1953; Štrumbelj & Kononenko, 2014). The predictors are seen as players that share the "payout" $f(x) - \mathbb{E}[f(X)]$, the difference between this commuter's predicted car probability and the average prediction. The Shapley value of predictor $j$ is its average contribution over all subsets $S$ of the other predictors $F$:
+$$\phi_j = \sum_{S \subseteq F \setminus \{j\}} \frac{|S|!\,(p-|S|-1)!}{p!}\big[v(S \cup \{j\}) - v(S)\big],$$
+where $v(S)$ is the expected prediction if only the predictors in $S$ are known; the others are filled in with values from random training observations. The values add up exactly to $f(x) - \mathbb{E}[f(X)]$, so a positive $\phi_j$ pushes this commuter towards the car. Since all $2^p$ subsets cannot be evaluated, $\phi_j$ is estimated by sampling (Štrumbelj & Kononenko, 2014). The mean $|\phi_j|$ over the test set shows which predictors matter most.
+
+As a check, *LIME* (Ribeiro et al., 2016b) is also applied. It fits a simple, sparse linear model $g$ that mimics $f$ close to $x$: it creates slightly changed observations $z$, weights them by their proximity $\pi_x(z)$ to $x$, and solves $\xi(x) = \arg\min_{g} \mathcal{L}(f, g, \pi_x) + \Omega(g)$, where $\mathcal{L}$ is the weighted approximation error and $\Omega(g)$ limits the number of predictors (here three).
+
+# 3. Results
+
+The random forest classifies `r round(100*acc_oob, 1)`% of the training commuters correctly out-of-bag and `r round(100*acc_test, 1)`% of the `r n_test` test commuters (`r sum(!correct)` wrong), against a baseline of `r round(100*acc_baseline, 1)`% for always predicting the most common mode. Figure 1 shows that *XX (e.g. the time ratio and the travel times)* play the largest role in the predictions for the test commuters, followed by *XX*. Personal characteristics such as *XX* matter less.
+
+```{r fig importance, fig.width=7, fig.height=2.2, out.width="85%", fig.cap="Mean absolute Shapley value per predictor over the test commuters (effect on predicted car probability)."}
+ggplot(imp_local, aes(x = phi, y = reorder(feature, phi))) +
+  geom_col(fill = "steelblue") +
+  labs(x = "Mean |Shapley value|", y = NULL) + theme_minimal(base_size = 9)
+```
+
+```{r fig obs, fig.width=9, fig.height=2.6, out.width="100%", fig.cap=sprintf("Shapley values for commuter %s (left, correct) and commuter %s (right, wrong). Bars show how each predictor value moves the predicted car probability away from the average (%.2f).", obs_c, obs_w, avg_pred)}
+grid.arrange(
+  plot(shap_c) + ggtitle(sprintf("Correct: actual %s, P(car) = %.2f", test$mode[obs_c], p_test[obs_c])) + theme(text = element_text(size = 8)),
+  plot(shap_w) + ggtitle(sprintf("Wrong: actual %s, P(car) = %.2f", test$mode[obs_w], p_test[obs_w])) + theme(text = element_text(size = 8)),
+  ncol = 2)
+```
+
+**Correct prediction.** Commuter `r obs_c` *XX (describe: e.g. PT takes XX min vs XX min by car, two transfers, ...)* chose `r ifelse(test$mode[obs_c] == "Car", "the car", "public transport")`, and the model predicts a car probability of `r round(p_test[obs_c], 2)`. Figure 2 (left) shows that *XX pushes the prediction towards the car by XX*, which matches intuition: *XX*. LIME selects *XX*, so both methods agree.
+
+**Incorrect prediction.** Commuter `r obs_w` chose `r ifelse(test$mode[obs_w] == "Car", "the car", "public transport")`, but the model predicts a car probability of `r round(p_test[obs_w], 2)`. Figure 2 (right) shows that the prediction is driven by *XX*. For most commuters with these trip characteristics this would be the right choice; this commuter probably chose differently for reasons not in the data, such as *XX (parking costs, car availability, having to drop off children, preferences)*. *XX: or: the predictors conflict (e.g. short car time but frequent PT) and the model weighs them differently.*
+
+# 4. Conclusion
+
+The random forest predicts commuting mode well, and Shapley values make its predictions understandable. *XX: summarise the most important drivers.* For Oslo, this suggests that *XX (e.g. making PT faster relative to the car and reducing transfers)* would have the largest effect. The wrongly predicted commuter shows that some choices depend on factors outside the data. Limitations: Shapley values and LIME explain the *model*, not causal effects, and they can be unreliable when predictors are strongly related, as the two travel times and their ratio are, because they then evaluate unrealistic combinations (Molnar, 2022). Also, LIME results depend on how "nearby" is defined.
+
+\newpage
+
+# References
+
+Breiman, L. (2001). Random forests. *Machine Learning, 45(1), 5–32*. https://doi.org/10.1023/A:1010933404324
+
+Molnar, C. (2022). *Interpretable Machine Learning: A Guide for Making Black Box Models Explainable* (2nd ed.). https://christophm.github.io/interpretable-ml-book/
+
+Molnar, C., Casalicchio, G., & Bischl, B. (2018). iml: An R package for interpretable machine learning. *Journal of Open Source Software, 3(26), 786*. https://doi.org/10.21105/joss.00786
+
+Ribeiro, M. T., Singh, S., & Guestrin, C. (2016a). Model-agnostic interpretability of machine learning. *ICML Workshop on Human Interpretability in Machine Learning (WHI 2016)*. arXiv:1606.05386.
+
+Ribeiro, M. T., Singh, S., & Guestrin, C. (2016b). "Why should I trust you?": Explaining the predictions of any classifier. *Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining, 1135–1144*. https://doi.org/10.1145/2939672.2939778
+
+Shapley, L. S. (1953). A value for n-person games. In H. W. Kuhn & A. W. Tucker (Eds.), *Contributions to the Theory of Games II* (pp. 307–317). Princeton University Press.
+
+Štrumbelj, E., & Kononenko, I. (2014). Explaining prediction models and individual predictions with feature contributions. *Knowledge and Information Systems, 41(3), 647–665*. https://doi.org/10.1007/s10115-013-0679-x
+
+\newpage
+
+# Appendix B (Code)
+
+\begingroup
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+
+\begin{lstlisting}[
+basicstyle=\ttfamily\fontsize{10}{10}\selectfont,
+columns=fullflexible,
+breaklines=true,
+keepspaces=true,
+showstringspaces=false,
+frame=none
+]
+
+library(randomForest); library(iml); library(ggplot2); library(gridExtra)
+setwd("C:/Users/Gebruiker/OneDrive - Erasmus University Rotterdam/Seminar DSMA/Local Interpretation")
+load("TransportModeSweden.RData")
+data$mode <- factor(data$mode, levels = c(0, 1), labels = c("PT", "Car"))
+share_car <- mean(data$mode == "Car")
+
+set.seed(123)
+n_test <- 100
+test_rows <- unlist(lapply(split(seq_len(nrow(data)), data$mode), function(rows) sample(rows, round(n_test * length(rows) / nrow(data)))))
+train <- data[-test_rows, ]
+test  <- data[test_rows, ]
+X_train <- train[, names(train) != "mode"]
+X_test  <- test[,  names(test)  != "mode"]
+
+set.seed(123)
+rf <- randomForest(mode ~ ., data = train, ntree = 500)
+acc_oob   <- 1 - rf$err.rate[rf$ntree, "OOB"]
+p_test    <- predict(rf, test, type = "prob")[, "Car"]
+pred_test <- predict(rf, test, type = "class")
+correct   <- pred_test == test$mode
+acc_test  <- mean(correct)
+acc_baseline <- max(mean(test$mode == "Car"), mean(test$mode == "PT"))
+table(Predicted = pred_test, Actual = test$mode)
+
+predictor <- Predictor$new(rf, data = X_train, y = train$mode, predict.function = function(m, d) predict(m, d, type = "prob")[, "Car"])
+set.seed(123)
+shap <- Shapley$new(predictor, x.interest = X_test[1, ], sample.size = 100)
+phi_all <- do.call(rbind, lapply(seq_len(nrow(X_test)), function(i) {
+  shap$explain(X_test[i, ])
+  cbind(id = i, shap$results[, c("feature", "phi")])
+}))
+imp_local <- aggregate(phi ~ feature, data = transform(phi_all, phi = abs(phi)), FUN = mean)
+imp_local <- imp_local[order(-imp_local$phi), ]
+
+conf  <- abs(p_test - 0.5)
+obs_c <- which(correct)[which.max(conf[correct])]
+obs_w <- which(!correct)[which.max(conf[!correct])]
+avg_pred <- mean(predict(rf, train, type = "prob")[, "Car"])
+set.seed(123)
+shap_c <- Shapley$new(predictor, x.interest = X_test[obs_c, ], sample.size = 200)
+shap_w <- Shapley$new(predictor, x.interest = X_test[obs_w, ], sample.size = 200)
+lime_c <- LocalModel$new(predictor, x.interest = X_test[obs_c, ], k = 3)
+lime_w <- LocalModel$new(predictor, x.interest = X_test[obs_w, ], k = 3)
+
+ggplot(imp_local, aes(x = phi, y = reorder(feature, phi))) + geom_col(fill = "steelblue") + labs(x = "Mean |Shapley value|", y = NULL) + theme_minimal(base_size = 9)
+grid.arrange(plot(shap_c), plot(shap_w), ncol = 2)
+
+\end{lstlisting}
+
+\endgroup
