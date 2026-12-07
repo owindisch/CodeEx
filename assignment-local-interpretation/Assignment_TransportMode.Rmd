@@ -49,6 +49,10 @@ load("TransportModeSweden.RData")
 str(data)                       # check object name: ls() if it is not called "data"
 data$mode <- factor(data$mode, levels = c(0, 1), labels = c("PT", "Car"))
 share_car <- mean(data$mode == "Car")
+med <- sapply(data[, c("time_pt", "time_car", "time_ratio")], median)
+shares <- round(100 * colMeans(data[, c("one_transfer", "mult_transfer", "walk_500", "wait_5",
+                                        "high_freq", "dist_20", "high_inc", "high_ed", "woman")]))
+car_by <- function(v) round(100 * tapply(data$mode == "Car", data[[v]], mean))
 ```
 ```{r data split, include=FALSE}
 # small stratified test set: local methods only need a few observations
@@ -99,29 +103,42 @@ shap_w <- Shapley$new(predictor, x.interest = X_test[obs_w, ], sample.size = 200
 lime_c <- LocalModel$new(predictor, x.interest = X_test[obs_c, ], k = 3)
 lime_w <- LocalModel$new(predictor, x.interest = X_test[obs_w, ], k = 3)
 lime_c$results; lime_w$results
+# direction of each predictor: correlation between its value and its Shapley value over the test set
+direction <- sapply(imp_local$feature, function(v) cor(phi_all$phi[phi_all$feature == v], X_test[[v]]))
+round(direction, 2)
+# efficiency check and precision of the estimates (standard error of each phi)
+eff_c <- c(sum(shap_c$results$phi), p_test[obs_c] - avg_pred)
+eff_w <- c(sum(shap_w$results$phi), p_test[obs_w] - avg_pred)
+se_max <- max(sqrt(c(shap_c$results$phi.var, shap_w$results$phi.var) / 200))
 ```
 
 # 1. Introduction
 
-The choice between a car and public transport (PT) matters to both commuters and cities. Commuters weigh aspects like travel time, flexibility and cost, while cities deal with the consequences, such as emissions and the use of public space. It is therefore relevant for a municipality to understand what makes people choose one mode over the other. This can show which measures could change the choice, and where to apply them. The municipality of Oslo provided data on 2,357 commuters. Their choice is predicted here with a *random forest*, a model that is often accurate but hard to interpret, a so-called "black box". This report therefore uses *local interpretation methods*, which explain the predictions for individual commuters. The report aims to answer the questions of *which trip and person characteristics drive the predicted mode choice, and why the model is right for some commuters and wrong for others*, based on the Oslo data.
+The choice between a car and public transport (PT) matters to both commuters and cities. Commuters weigh aspects like travel time, flexibility and cost, while cities deal with the consequences, such as emissions and the use of public space. It is therefore relevant for a municipality to understand what makes people choose one mode over the other. This can show which measures could change the choice, and where to apply them. The municipality of Oslo provided data on 2,357 commuters. Their choice is predicted here with a *random forest*, a model that is often accurate but hard to interpret, a so-called "black box". This report therefore uses *local interpretation methods*, which explain the predictions for individual commuters. The report aims to answer the question *which trip and personal characteristics make commuters in Oslo choose the car over public transport, and which commuters' choices cannot be explained by these characteristics*.
 
-# 2. Data and Methods
+# 2. Data
 
-For each commuter, the data contain the chosen mode (`r round(100*share_car, 1)`% chose the car) and thirteen predictors: travel time by PT and by car and their ratio, whether the PT trip has one or more transfers, a walk of over 500 m to the stop, a wait of over five minutes at a transfer, a high-frequency service (more than eight departures per hour), a distance above 20 km, and the commuter's income, education, gender and age. A stratified random test set of `r n_test` commuters is held out, and the remaining `r format(nrow(train), big.mark = ",")` commuters form the training set.
+The data were provided by the municipality of Oslo and describe the daily commute of 2,357 individuals; incomplete records were already removed. The outcome is the chosen mode: `r round(100*share_car, 1)`% commute by car and the rest by PT. Eight predictors describe the trip. The travel times by PT and by car are measured in minutes; their medians are `r round(med["time_pt"])` and `r round(med["time_car"])` minutes. The time ratio divides the PT time by the car time (median `r round(med["time_ratio"], 2)`), so PT is slower for almost every commuter. A few PT times are extremely long (up to `r round(max(data$time_pt))` minutes), probably because of very poor connections or measurement errors. Five dummy variables describe the PT trip: `r shares["one_transfer"]`% of the trips have one transfer and `r shares["mult_transfer"]`% several, `r shares["walk_500"]`% require a walk of more than 500 m to the stop, `r shares["wait_5"]`% a wait of more than five minutes at a transfer, and `r shares["high_freq"]`% use a service with more than eight departures per hour. A last trip dummy shows that `r shares["dist_20"]`% of the trips are longer than 20 km. Four predictors describe the person: `r shares["high_inc"]`% have a high income, `r shares["high_ed"]`% a high education, `r shares["woman"]`% are women, and the age ranges from `r min(data$age)` to `r max(data$age)` years (mean `r round(mean(data$age))`). Some simple differences already stand out: `r car_by("woman")[1]`% of men but only `r car_by("woman")[2]`% of women commute by car, and commuters with a long wait at a transfer drive more often (`r car_by("wait_5")[2]`% versus `r car_by("wait_5")[1]`%). For the analysis, a stratified random test set of `r n_test` commuters is held out; the other `r format(nrow(train), big.mark = ",")` commuters form the training set.
 
-On the training set, a random forest (Breiman, 2001) is trained to predict the mode. It averages many classification trees, each grown on a bootstrap sample of the training data, with only a random subset of the predictors considered at each split. This makes it more accurate and stable than a single tree, but it can no longer be read as a set of rules. Here, 500 trees give each commuter $x$ a predicted probability $f(x) = \hat P(\text{car} \mid x)$.
+# 3. Methods
 
-To understand these predictions, interpretation methods are needed. *Global* methods describe a model's average behaviour, while *local* methods explain one prediction $f(x)$. Even if a model is too complex to understand as a whole, its behaviour close to one observation is often simple (Ribeiro et al., 2016a). The methods used here are also *model-agnostic*: they only use the model's inputs and predictions, so they work for any black box (Molnar, 2022).
+A *random forest* (Breiman, 2001) predicts a class by letting many decision trees vote. Each tree is grown on a bootstrap sample of the training data and, at each split, only considers a random subset of the predictors. Averaging many different trees makes the predictions more accurate and stable than those of a single tree, but the model can no longer be read as a set of rules: it is a "black box". *Local interpretation methods* explain such a model one observation at a time. Instead of describing the whole model, they show why it makes one specific prediction. This works because even a very complex model often behaves simply close to a single observation (Ribeiro et al., 2016a). The methods are *model-agnostic*: they only use the inputs and outputs of the model, so they can explain any black box (Molnar, 2022).
 
-The main local method in this report is *Shapley values*, from cooperative game theory (Shapley, 1953; Štrumbelj & Kononenko, 2014). The predictors are seen as players that share the "payout" $f(x) - \mathbb{E}[f(X)]$, the difference between this commuter's predicted car probability and the average prediction. The Shapley value of predictor $j$ is its average contribution over all subsets $S$ of the other predictors $F$:
+More formally, let $y \in \{0, 1\}$ be a binary outcome and $x = (x_1, \dots, x_p)$ the values of the $p$ predictors of one observation. The random forest gives a predicted probability $f(x) = \hat P(y = 1 \mid x)$, the share of trees that vote for class 1, and predicts $y = 1$ if $f(x) > 0.5$. Let $F = \{1, \dots, p\}$ be the set of all predictors, and let $X$ denote a randomly drawn training observation, so that $\mathbb{E}[f(X)]$ is the average prediction.
+
+The main method is *Shapley values* (Shapley, 1953; Štrumbelj & Kononenko, 2014), which come from cooperative game theory. The predictors are treated as players who share a payout: the difference $f(x) - \mathbb{E}[f(X)]$ between the prediction for this observation and the average prediction. The Shapley value $\phi_j$ of predictor $j$ is its average contribution over all subsets $S$ of the other predictors:
 $$\phi_j = \sum_{S \subseteq F \setminus \{j\}} \frac{|S|!\,(p-|S|-1)!}{p!}\big[v(S \cup \{j\}) - v(S)\big],$$
-where $v(S)$ is the expected prediction if only the predictors in $S$ are known; the others are filled in with values from random training observations. The values add up exactly to $f(x) - \mathbb{E}[f(X)]$, so a positive $\phi_j$ pushes this commuter towards the car. As $2^p$ subsets are too many, $\phi_j$ is estimated by sampling. The mean $|\phi_j|$ over the test set shows which predictors matter most.
+where $|S|$ is the number of predictors in $S$, and $v(S)$ is the expected prediction when the predictors in $S$ keep their values from $x$ and all other predictors take values from random training observations. A positive $\phi_j$ means that the value of predictor $j$ raises the predicted probability of $y = 1$ for this observation, and a negative $\phi_j$ lowers it. Because there are $2^{p-1}$ subsets, $\phi_j$ is estimated by averaging over $M$ random draws of subsets and training observations.
 
-As a check, *LIME* (Ribeiro et al., 2016b) is also applied. It fits a simple, sparse linear model $g$ that mimics $f$ close to $x$: it creates slightly changed observations $z$, weights them by their proximity $\pi_x(z)$ to $x$, and solves $\xi(x) = \arg\min_{g} \mathcal{L}(f, g, \pi_x) + \Omega(g)$, where $\mathcal{L}$ is the weighted approximation error and $\Omega(g)$ limits the number of predictors (here three).
+As a check, *LIME* (Ribeiro et al., 2016b) is applied as well. It approximates $f$ close to $x$ by a simple linear model $g$:
+$$\hat g = \arg\min_{g \in G} \; \sum_{i=1}^{n} \pi_x(z_i)\big(f(z_i) - g(z_i)\big)^2 + \Omega(g),$$
+where $G$ is the set of linear models, $z_1, \dots, z_n$ are the $n$ training observations, $\pi_x(z_i)$ is a weight that is larger the more similar $z_i$ is to $x$, and $\Omega(g)$ penalises complexity by allowing at most $k$ predictors with a non-zero coefficient. The predictors that $\hat g$ selects, and the signs of their coefficients, show which predictors matter close to $x$.
 
-# 3. Results
+Several diagnostics are used. The *accuracy* is the share of correctly classified observations; higher is better, and it should be clearly above the *baseline accuracy* of always predicting the most common class. It is computed on the test set and on the *out-of-bag* (OOB) observations, the training observations that a tree did not see in its bootstrap sample. Both estimate the accuracy on new data, but the OOB estimate is based on many more observations. For the Shapley values, the *efficiency* property must hold: the $\phi_j$ of one observation add up to $f(x) - \mathbb{E}[f(X)]$. Since the $\phi_j$ are estimated, their *standard errors* show how precise they are; smaller is better. A larger $|\phi_j|$ means that predictor $j$ matters more for this observation, so the mean $|\phi_j|$ over many observations ranks the predictors by importance. Finally, the explanations are more trustworthy if LIME selects the same predictors as the Shapley values.
 
-The random forest classifies `r round(100*acc_oob, 1)`% of the training commuters correctly out-of-bag and `r round(100*acc_test, 1)`% of the `r n_test` test commuters, against a baseline of `r round(100*acc_baseline, 1)`% for always predicting the most common mode. Of the `r sum(!correct)` errors, `r sum(!correct & test$mode == "Car")` are car users predicted to take PT. Figure 1 (left) shows that the time ratio plays by far the largest role in the predictions for the test commuters: the slower PT is compared to the car, the higher the predicted car probability. Gender comes second (women are predicted to take the car less often), followed by the two travel times, age and a wait of more than five minutes at a transfer, which pushes commuters towards the car. Income, distance and the walk to the stop matter least.
+# 4. Results
+
+A random forest with 500 trees classifies `r round(100*acc_oob, 1)`% of the OOB observations and `r round(100*acc_test, 1)`% of the `r n_test` test commuters correctly. Both are clearly above the baseline accuracy of `r round(100*acc_baseline, 1)`%, but the model makes many errors: `r sum(!correct)` test commuters are misclassified, `r sum(!correct & test$mode == "Car")` of them car users that are predicted to take PT.
 
 ```{r fig shapley, fig.width=10, fig.height=2.7, out.width="100%", fig.cap=sprintf("Shapley values (effect on the predicted car probability). Left: mean absolute value per predictor over the test commuters. Middle and right: commuter A (correct) and commuter B (wrong); bars show how each predictor value moves the prediction away from the average (%.2f).", avg_pred)}
 th <- theme(text = element_text(size = 9), plot.title = element_text(size = 9))
@@ -133,13 +150,19 @@ grid.arrange(
   ncol = 3, widths = c(0.8, 1, 1))
 ```
 
-**Correct prediction.** Commuter A is the test commuter with the most confident correct prediction: a car user whose trip takes `r round(test$time_pt[obs_c])` minutes by PT but only `r round(test$time_car[obs_c])` minutes by car (ratio `r round(test$time_ratio[obs_c], 1)`), with a transfer, a long wait and a low-frequency service. The model predicts a car probability of `r round(p_test[obs_c], 2)`. Figure 1 (middle) shows that the very high time ratio alone raises this probability by almost 0.3 above the average; the short car time, the long wait and the low frequency add to this. All trip characteristics point to the car, so the prediction is correct for a clear reason. LIME also selects the time ratio as the most important variable.
+Figure 1 (left) shows that the time ratio is by far the most important predictor of the mode choice: the slower PT is compared to the car, the more likely a commuter drives. Gender comes second. Being a woman lowers the predicted car probability for almost every test commuter, which matches the lower car share among women in the data. The travel times themselves, age and a long wait at a transfer follow. Long waits, transfers and low-frequency services all push commuters towards the car, so the *quality* of the PT connection matters, not only its speed. A long car trip, in contrast, makes the car less likely, and older commuters are predicted to drive more often. Highly educated commuters drive less, whereas income, distance and the walk to the stop hardly matter.
 
-**Incorrect prediction.** Commuter B is the most confidently wrong prediction: she chose PT, but the model predicts a car probability of `r round(p_test[obs_w], 2)`. Her trip is long (`r round(test$time_pt[obs_w])` minutes by PT, `r round(test$time_car[obs_w])` by car, over 20 km) with several transfers and a long wait. Figure 1 (right) shows that exactly these trip characteristics push the prediction towards the car; only her age (`r test$age[obs_w]`) and gender lower it. For most commuters with such a trip the car would be the right prediction. She probably chose PT for reasons not in the data, such as not owning a car or not having a driving licence, which is plausible for an older woman with a low income, or parking costs at her destination. The model cannot learn this, so the error comes from missing information rather than from an unreasonable model.
+Two test commuters show how these effects work for an individual. Commuter A is the test commuter with the most confident correct prediction. This car user needs `r round(test$time_pt[obs_c])` minutes by PT but only `r round(test$time_car[obs_c])` minutes by car (ratio `r round(test$time_ratio[obs_c], 1)`), with a transfer, a long wait and a low-frequency service. The model predicts a car probability of `r round(p_test[obs_c], 2)`. Figure 1 (middle) shows that the very high time ratio alone raises this probability by almost 0.3 above the average; the short car time, the long wait and the low frequency add to this. Every trip characteristic points to the car, so the prediction is correct for a clear reason.
 
-# 4. Conclusion
+Commuter B is the most confidently wrong prediction. She commutes by PT, but the model predicts a car probability of `r round(p_test[obs_w], 2)`. Her trip is long (`r round(test$time_pt[obs_w])` minutes by PT and `r round(test$time_car[obs_w])` by car, over 20 km) with several transfers and a long wait. Figure 1 (right) shows that exactly these trip characteristics push the prediction towards the car; only her age (`r test$age[obs_w]`) and gender lower it. For most commuters with such a trip, the car would be the right prediction. She probably chose PT for reasons that are not in the data, such as not owning a car or not having a driving licence, which is plausible for an older woman with a low income, or parking costs at her destination. The error therefore comes from missing information rather than from an unreasonable model.
 
-The random forest predicts commuting mode moderately well, and Shapley values make its predictions understandable. The PT/car time ratio is the main driver, followed by gender, travel times, age and long waits at transfers. For Oslo, making PT faster relative to the car and reducing waits at transfers therefore seem most promising. The wrong prediction shows that choices also depend on factors outside the data, such as car availability. Limitations: the methods explain the *model*, not causal effects, and they evaluate unrealistic combinations when predictors are strongly related, such as the travel times and their ratio (Molnar, 2022). LIME gave very similar explanations for A and B, showing that it depends on how "nearby" is defined.
+The diagnostics support these explanations. The Shapley values add up to `r round(eff_c[1], 2)` for A and `r round(eff_w[1], 2)` for B, close to the required `r round(eff_c[2], 2)` and `r round(eff_w[2], 2)`, and their standard errors are at most `r round(se_max, 3)`, small compared to the largest effects. LIME also selects the time ratio as the most important predictor for both commuters. However, it selects the same three predictors for A and B although their trips are very different, which suggests that its explanation is hardly local here.
+
+# 5. Conclusions and Discussion
+
+The report asked which characteristics make commuters in Oslo choose the car over PT, and whose choices these characteristics cannot explain. The relative speed of PT is the main factor: the slower PT is compared to the car, the more commuters drive. The quality of the PT trip also matters, as long waits, transfers and low frequencies push commuters towards the car. Of the personal characteristics, gender and age matter most, while income hardly plays a role. For Oslo, making PT faster relative to the car and reducing waiting times at transfers therefore seem the most promising measures. However, a substantial part of the choices cannot be explained, as for commuter B, who travels by PT despite a trip that strongly favours the car.
+
+The research could be improved in several ways. First, the data lack important factors such as car ownership, a driving licence and parking costs, which probably explain many of the errors. Second, the test set is small, so the test accuracy is uncertain, and the random forest was not tuned. Third, the time ratio is a function of the two travel times, so the explanations evaluate unrealistic combinations and split the importance among the three in a somewhat arbitrary way (Molnar, 2022); leaving out the ratio would avoid this. Finally, the methods explain the *model*, not causal effects, so a policy change may have a different effect than the Shapley values suggest.
 
 \newpage
 
@@ -181,6 +204,9 @@ setwd("C:/Users/Gebruiker/OneDrive - Erasmus University Rotterdam/Seminar DSMA/L
 load("TransportModeSweden.RData")
 data$mode <- factor(data$mode, levels = c(0, 1), labels = c("PT", "Car"))
 share_car <- mean(data$mode == "Car")
+med <- sapply(data[, c("time_pt", "time_car", "time_ratio")], median)
+shares <- round(100 * colMeans(data[, c("one_transfer", "mult_transfer", "walk_500", "wait_5", "high_freq", "dist_20", "high_inc", "high_ed", "woman")]))
+car_by <- function(v) round(100 * tapply(data$mode == "Car", data[[v]], mean))
 
 set.seed(123)
 n_test <- 100
@@ -219,9 +245,13 @@ shap_c <- Shapley$new(predictor, x.interest = X_test[obs_c, ], sample.size = 200
 shap_w <- Shapley$new(predictor, x.interest = X_test[obs_w, ], sample.size = 200)
 lime_c <- LocalModel$new(predictor, x.interest = X_test[obs_c, ], k = 3)
 lime_w <- LocalModel$new(predictor, x.interest = X_test[obs_w, ], k = 3)
+direction <- sapply(imp_local$feature, function(v) cor(phi_all$phi[phi_all$feature == v], X_test[[v]]))
+eff_c <- c(sum(shap_c$results$phi), p_test[obs_c] - avg_pred)
+eff_w <- c(sum(shap_w$results$phi), p_test[obs_w] - avg_pred)
+se_max <- max(sqrt(c(shap_c$results$phi.var, shap_w$results$phi.var) / 200))
 
-ggplot(imp_local, aes(x = phi, y = reorder(feature, phi))) + geom_col(fill = "steelblue") + labs(x = "Mean |Shapley value|", y = NULL) + theme_minimal(base_size = 9)
-grid.arrange(plot(shap_c), plot(shap_w), ncol = 2)
+g1 <- ggplot(imp_local, aes(x = phi, y = reorder(feature, phi))) + geom_col(fill = "steelblue") + labs(x = "Mean |Shapley value|", y = NULL) + theme_minimal()
+grid.arrange(g1, plot(shap_c), plot(shap_w), ncol = 3, widths = c(0.8, 1, 1))
 
 \end{lstlisting}
 
