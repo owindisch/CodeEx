@@ -28,6 +28,8 @@ linkcolor: red
 <!--
 SKETCH / TODO (delete before handing in)
 - install.packages(c("randomForest", "iml", "ggplot2", "gridExtra", "glmnet", "gower"))
+- Keep Assignment_TransportMode.R in the same folder as this .Rmd: the analysis
+  chunk runs that script, and Appendix B prints it.
   (glmnet + gower are needed by iml::LocalModel = LIME)
 - Knit once. Inline R numbers fill in automatically. The interpretations were
   written from a test run; check them against your own output, since Shapley
@@ -35,85 +37,14 @@ SKETCH / TODO (delete before handing in)
 - Page limit: 2 pages main text (excl. references). No Appendix A:
   both figures stay in the text. Appendix B (code) max 3 pages.
 - If the test set happens to contain no wrong prediction, change the seed
-  or the test size (see chunk "select observations").
+  or n_test in Assignment_TransportMode.R.
 -->
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
                       fig.align = "center", fig.pos = "H")
 ```
-```{r data, include=FALSE}
-library(randomForest); library(iml); library(ggplot2); library(gridExtra)
-setwd("C:/Users/Gebruiker/OneDrive - Erasmus University Rotterdam/Seminar DSMA/Local Interpretation")
-load("TransportModeSweden.RData")
-str(data)                       # check object name: ls() if it is not called "data"
-data$mode <- factor(data$mode, levels = c(0, 1), labels = c("PT", "Car"))
-# remove implausible PT times (> 300 minutes one way)
-n_raw <- nrow(data); outlier <- data$time_pt > 300
-out_range <- range(data$time_pt[outlier]); n_out <- sum(outlier)
-data <- data[!outlier, ]
-share_car <- mean(data$mode == "Car")
-med <- sapply(data[, c("time_pt", "time_car", "time_ratio")], median)
-shares <- round(100 * colMeans(data[, c("one_transfer", "mult_transfer", "walk_500", "wait_5",
-                                        "high_freq", "dist_20", "high_inc", "high_ed", "woman")]))
-car_by <- function(v) round(100 * tapply(data$mode == "Car", data[[v]], mean))
-```
-```{r data split, include=FALSE}
-# small stratified test set: local methods only need a few observations
-set.seed(123)
-n_test <- 100
-test_rows <- unlist(lapply(split(seq_len(nrow(data)), data$mode),
-                           function(rows) sample(rows, round(n_test * length(rows) / nrow(data)))))
-train <- data[-test_rows, ]
-test  <- data[test_rows, ]
-X_train <- train[, names(train) != "mode"]
-X_test  <- test[,  names(test)  != "mode"]
-```
-```{r random forest, include=FALSE}
-set.seed(123)
-rf <- randomForest(mode ~ ., data = train, ntree = 500)
-acc_oob  <- 1 - rf$err.rate[rf$ntree, "OOB"]          # accuracy on out-of-bag training data
-p_test   <- predict(rf, test, type = "prob")[, "Car"]  # P(car)
-pred_test <- predict(rf, test, type = "class")
-correct  <- pred_test == test$mode
-acc_test <- mean(correct)
-acc_baseline <- max(mean(test$mode == "Car"), mean(test$mode == "PT"))
-table(Predicted = pred_test, Actual = test$mode)
-```
-```{r shapley test set, include=FALSE}
-predictor <- Predictor$new(rf, data = X_train, y = train$mode,
-                           predict.function = function(model, newdata) predict(model, newdata, type = "prob")[, "Car"])
-set.seed(123)
-shap <- Shapley$new(predictor, x.interest = X_test[1, ], sample.size = 100)
-phi_all <- do.call(rbind, lapply(seq_len(nrow(X_test)), function(i) {
-  shap$explain(X_test[i, ])
-  cbind(id = i, shap$results[, c("feature", "phi")])
-}))
-imp_local <- aggregate(phi ~ feature, data = transform(phi_all, phi = abs(phi)), FUN = mean)
-imp_local <- imp_local[order(-imp_local$phi), ]
-imp_local
-```
-```{r select observations, include=FALSE}
-# obs_c: most confident correct prediction; obs_w: most confident wrong prediction
-conf <- abs(p_test - 0.5)
-obs_c <- which(correct)[which.max(conf[correct])]
-obs_w <- which(!correct)[which.max(conf[!correct])]
-test[c(obs_c, obs_w), ]; p_test[c(obs_c, obs_w)]
-avg_pred <- mean(predict(rf, train, type = "prob")[, "Car"])
-set.seed(123)
-shap_c <- Shapley$new(predictor, x.interest = X_test[obs_c, ], sample.size = 200)
-shap_w <- Shapley$new(predictor, x.interest = X_test[obs_w, ], sample.size = 200)
-# robustness check with LIME (k = 3 variables)
-lime_c <- LocalModel$new(predictor, x.interest = X_test[obs_c, ], k = 3)
-lime_w <- LocalModel$new(predictor, x.interest = X_test[obs_w, ], k = 3)
-lime_c$results; lime_w$results
-# direction of each predictor: correlation between its value and its Shapley value over the test set
-direction <- sapply(imp_local$feature, function(v) cor(phi_all$phi[phi_all$feature == v], X_test[[v]]))
-round(direction, 2)
-# efficiency check and precision of the estimates (standard error of each phi)
-eff_c <- c(sum(shap_c$results$phi), p_test[obs_c] - avg_pred)
-eff_w <- c(sum(shap_w$results$phi), p_test[obs_w] - avg_pred)
-se_max <- max(sqrt(c(shap_c$results$phi.var, shap_w$results$phi.var) / 200))
+```{r analysis, include=FALSE, code=readLines("Assignment_TransportMode.R")}
 ```
 
 # 1. Introduction
@@ -194,73 +125,15 @@ Shapley, L. S. (1953). A value for n-person games. In H. W. Kuhn & A. W. Tucker 
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{0pt}
 
-\begin{lstlisting}[
-basicstyle=\ttfamily\fontsize{10}{10}\selectfont,
+```{=latex}
+\lstinputlisting[
+basicstyle=\ttfamily\fontsize{9}{10}\selectfont,
 columns=fullflexible,
 breaklines=true,
 keepspaces=true,
 showstringspaces=false,
 frame=none
-]
-
-library(randomForest); library(iml); library(ggplot2); library(gridExtra)
-setwd("C:/Users/Gebruiker/OneDrive - Erasmus University Rotterdam/Seminar DSMA/Local Interpretation")
-load("TransportModeSweden.RData")
-data$mode <- factor(data$mode, levels = c(0, 1), labels = c("PT", "Car"))
-# remove implausible PT times (> 300 minutes one way)
-n_raw <- nrow(data); outlier <- data$time_pt > 300
-out_range <- range(data$time_pt[outlier]); n_out <- sum(outlier)
-data <- data[!outlier, ]
-share_car <- mean(data$mode == "Car")
-med <- sapply(data[, c("time_pt", "time_car", "time_ratio")], median)
-shares <- round(100 * colMeans(data[, c("one_transfer", "mult_transfer", "walk_500", "wait_5", "high_freq", "dist_20", "high_inc", "high_ed", "woman")]))
-car_by <- function(v) round(100 * tapply(data$mode == "Car", data[[v]], mean))
-
-set.seed(123)
-n_test <- 100
-test_rows <- unlist(lapply(split(seq_len(nrow(data)), data$mode), function(rows) sample(rows, round(n_test * length(rows) / nrow(data)))))
-train <- data[-test_rows, ]
-test  <- data[test_rows, ]
-X_train <- train[, names(train) != "mode"]
-X_test  <- test[,  names(test)  != "mode"]
-
-set.seed(123)
-rf <- randomForest(mode ~ ., data = train, ntree = 500)
-acc_oob   <- 1 - rf$err.rate[rf$ntree, "OOB"]
-p_test    <- predict(rf, test, type = "prob")[, "Car"]
-pred_test <- predict(rf, test, type = "class")
-correct   <- pred_test == test$mode
-acc_test  <- mean(correct)
-acc_baseline <- max(mean(test$mode == "Car"), mean(test$mode == "PT"))
-table(Predicted = pred_test, Actual = test$mode)
-
-predictor <- Predictor$new(rf, data = X_train, y = train$mode, predict.function = function(model, newdata) predict(model, newdata, type = "prob")[, "Car"])
-set.seed(123)
-shap <- Shapley$new(predictor, x.interest = X_test[1, ], sample.size = 100)
-phi_all <- do.call(rbind, lapply(seq_len(nrow(X_test)), function(i) {
-  shap$explain(X_test[i, ])
-  cbind(id = i, shap$results[, c("feature", "phi")])
-}))
-imp_local <- aggregate(phi ~ feature, data = transform(phi_all, phi = abs(phi)), FUN = mean)
-imp_local <- imp_local[order(-imp_local$phi), ]
-
-conf  <- abs(p_test - 0.5)
-obs_c <- which(correct)[which.max(conf[correct])]
-obs_w <- which(!correct)[which.max(conf[!correct])]
-avg_pred <- mean(predict(rf, train, type = "prob")[, "Car"])
-set.seed(123)
-shap_c <- Shapley$new(predictor, x.interest = X_test[obs_c, ], sample.size = 200)
-shap_w <- Shapley$new(predictor, x.interest = X_test[obs_w, ], sample.size = 200)
-lime_c <- LocalModel$new(predictor, x.interest = X_test[obs_c, ], k = 3)
-lime_w <- LocalModel$new(predictor, x.interest = X_test[obs_w, ], k = 3)
-direction <- sapply(imp_local$feature, function(v) cor(phi_all$phi[phi_all$feature == v], X_test[[v]]))
-eff_c <- c(sum(shap_c$results$phi), p_test[obs_c] - avg_pred)
-eff_w <- c(sum(shap_w$results$phi), p_test[obs_w] - avg_pred)
-se_max <- max(sqrt(c(shap_c$results$phi.var, shap_w$results$phi.var) / 200))
-
-g1 <- ggplot(imp_local, aes(x = phi, y = reorder(feature, phi))) + geom_col(fill = "steelblue") + labs(x = "Mean |Shapley value|", y = NULL) + theme_minimal()
-grid.arrange(g1, plot(shap_c), plot(shap_w), ncol = 3, widths = c(0.8, 1, 1))
-
-\end{lstlisting}
+]{Assignment_TransportMode.R}
+```
 
 \endgroup
