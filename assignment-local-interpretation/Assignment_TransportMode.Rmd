@@ -82,7 +82,7 @@ table(Predicted = pred_test, Actual = test$mode)
 ```
 ```{r shapley test set, include=FALSE}
 predictor <- Predictor$new(rf, data = X_train, y = train$mode,
-                           predict.function = function(m, d) predict(m, d, type = "prob")[, "Car"])
+                           predict.function = function(model, newdata) predict(model, newdata, type = "prob")[, "Car"])
 set.seed(123)
 shap <- Shapley$new(predictor, x.interest = X_test[1, ], sample.size = 100)
 phi_all <- do.call(rbind, lapply(seq_len(nrow(X_test)), function(i) {
@@ -234,7 +234,7 @@ acc_test  <- mean(correct)
 acc_baseline <- max(mean(test$mode == "Car"), mean(test$mode == "PT"))
 table(Predicted = pred_test, Actual = test$mode)
 
-predictor <- Predictor$new(rf, data = X_train, y = train$mode, predict.function = function(m, d) predict(m, d, type = "prob")[, "Car"])
+predictor <- Predictor$new(rf, data = X_train, y = train$mode, predict.function = function(model, newdata) predict(model, newdata, type = "prob")[, "Car"])
 set.seed(123)
 shap <- Shapley$new(predictor, x.interest = X_test[1, ], sample.size = 100)
 phi_all <- do.call(rbind, lapply(seq_len(nrow(X_test)), function(i) {
