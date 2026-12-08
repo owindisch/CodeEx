@@ -38,10 +38,9 @@ table(Predicted = pred_test, Actual = test$mode)
 predictor <- Predictor$new(rf, data = X_train, y = train$mode,
                            predict.function = function(model, newdata) predict(model, newdata, type = "prob")[, "Car"])
 set.seed(123)
-shap <- Shapley$new(predictor, x.interest = X_test[1, ], sample.size = 100)
 phi_all <- do.call(rbind, lapply(seq_len(nrow(X_test)), function(i) {
-  shap$explain(X_test[i, ])
-  cbind(id = i, shap$results[, c("feature", "phi")])
+  s <- Shapley$new(predictor, x.interest = X_test[i, ], sample.size = 100)
+  cbind(id = i, s$results[, c("feature", "phi")])
 }))
 imp_local <- aggregate(phi ~ feature, data = transform(phi_all, phi = abs(phi)), FUN = mean)
 imp_local <- imp_local[order(-imp_local$phi), ]
