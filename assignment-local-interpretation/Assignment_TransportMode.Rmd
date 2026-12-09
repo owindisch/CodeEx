@@ -62,9 +62,7 @@ The data were provided by the municipality of Oslo and describe the daily commut
 
 # 3. Methods
 
-A *random forest* (Breiman, 2001) averages many trees grown on bootstrap samples, which makes it accurate and stable (Breiman, 1996), but not readable as rules: a "black box" whose decisions a human cannot easily understand (Miller, 2019). *Local interpretation methods* explain such a model *post hoc*, one prediction at a time. They are *model-agnostic*, only varying inputs and observing predictions (Ribeiro et al., 2016a), and use that even a complex model often behaves simply near one observation. *Global* methods instead describe average behaviour, which can hide what drives one prediction (Molnar, 2022).
-
-Let $y \in \{0,1\}$ be a binary outcome, $x = (x_1, \dots, x_p)$ the values of the $p$ predictors of one observation. Tree $b = 1, \dots, B$ is grown on a bootstrap sample and votes $\hat f^{*b}(x) \in \{0,1\}$; the forest's predicted probability is the share of votes, $f(x) = \frac{1}{B}\sum_{b=1}^{B} \hat f^{*b}(x)$, and it predicts $y=1$ if $f(x) > 0.5$ (James et al., 2013, eq. 8.2). To make the trees less correlated, each split only considers $m \approx \sqrt{p}$ randomly chosen predictors (Breiman, 2001; Liaw & Wiener, 2002). The trees whose bootstrap sample misses observation $i$ (about $e^{-1} \approx 37\%$; Efron & Tibshirani, 1993) give its *out-of-bag* (OOB) prediction, whose error estimates the test error (Breiman, 2001).
+Let $y \in \{0,1\}$ be a binary outcome and $x = (x_1, \dots, x_p)$ the values of the $p$ predictors of one observation. A *random forest* (Breiman, 2001) lets $B$ decision trees vote, each grown on a bootstrap sample and considering only $m \approx \sqrt{p}$ random predictors per split; its prediction $f(x)$ is the share of trees voting $y = 1$, and the trees that did not see an observation give its *out-of-bag* (OOB) prediction, an estimate of performance on new data (James et al., 2013). This makes it accurate but not readable as rules: a "black box" whose decisions a human cannot easily understand (Miller, 2019). *Local interpretation methods* explain such a model *post hoc*, one prediction at a time. They are *model-agnostic*, only varying inputs and observing predictions (Ribeiro et al., 2016a), and use that even a complex model often behaves simply near one observation. *Global* methods instead describe average behaviour, which can hide what drives one prediction (Molnar, 2022).
 
 *Shapley values* (Shapley, 1953) come from cooperative game theory: the predictors are players who share a payout, the gap between the prediction and the average prediction, $f(x) = \mathbb{E}[f(X)] + \sum_{j=1}^{p} \phi_j$, where $X$ is a random training observation and $\phi_j$ the contribution of predictor $j$ (Štrumbelj & Kononenko, 2014). As $f$ needs all predictors, the value of a coalition $S \subseteq F = \{1, \dots, p\}$ is the expected prediction when the predictors in $S$ keep their values from $x$ and the others ($\bar S$) are drawn from the data, $v_x(S) = \mathbb{E}_{X_{\bar S}}\big[f(x_S, X_{\bar S})\big]$, so $v_x(\emptyset) = \mathbb{E}[f(X)]$ and $v_x(F) = f(x)$. The Shapley value is the weighted average of the marginal contributions of $j$ over all coalitions $S$ without $j$:
 $$\phi_j = \sum_{S \subseteq F \setminus \{j\}} \frac{|S|!\,(p-|S|-1)!}{p!}\big[v_x(S \cup \{j\}) - v_x(S)\big],$$
@@ -108,17 +106,11 @@ Aas, K., Jullum, M., & Løland, A. (2021). Explaining individual predictions whe
 
 Alvarez-Melis, D., & Jaakkola, T. S. (2018). On the robustness of interpretability methods. *ICML Workshop on Human Interpretability in Machine Learning (WHI 2018)*. arXiv:1806.08049.
 
-Breiman, L. (1996). Bagging predictors. *Machine Learning, 24(2), 123–140*. https://doi.org/10.1007/BF00058655
-
 Breiman, L. (2001). Random forests. *Machine Learning, 45(1), 5–32*. https://doi.org/10.1023/A:1010933404324
-
-Efron, B., & Tibshirani, R. J. (1993). *An introduction to the bootstrap*. Chapman & Hall.
 
 Gower, J. C. (1971). A general coefficient of similarity and some of its properties. *Biometrics, 27(4), 857–871*. https://doi.org/10.2307/2528823
 
 James, G., Witten, D., Hastie, T., & Tibshirani, R. (2013). *An introduction to statistical learning*. In Springer texts in statistics. https://doi.org/10.1007/978-1-4614-7138-7
-
-Liaw, A., & Wiener, M. (2002). Classification and regression by randomForest. *R News, 2(3), 18–22*.
 
 Lundberg, S. M., & Lee, S.-I. (2017). A unified approach to interpreting model predictions. *Advances in Neural Information Processing Systems, 30*, 4765–4774.
 

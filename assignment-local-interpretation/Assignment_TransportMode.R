@@ -23,13 +23,12 @@ test_rows <- unlist(lapply(split(seq_len(nrow(data)), data$mode),
 train <- data[-test_rows, ]; test <- data[test_rows, ]
 X_train <- train[, names(train) != "mode"]; X_test <- test[, names(test) != "mode"]
 
-## 3./4. Random forest: B trees, m = floor(sqrt(p)) predictors per split (randomForest default)
+## Random forest: B trees, m = floor(sqrt(p)) predictors per split (randomForest default)
 B <- 500; m <- floor(sqrt(ncol(X_train)))            # p = 13 -> m = 3
 set.seed(123)
 rf <- randomForest(mode ~ ., data = train, ntree = B, mtry = m)
-oob_share <- mean(rf$oob.times) / B                   # share of trees an obs. is OOB for, approx. exp(-1) = 0.37
 acc_oob   <- 1 - rf$err.rate[B, "OOB"]               # OOB accuracy = 1 - OOB error
-oob_share; acc_oob
+acc_oob
 p_test    <- predict(rf, test, type = "prob")[, "Car"]          # f(x) = share of trees voting car
 pred_test <- predict(rf, test, type = "class")
 correct   <- pred_test == test$mode
