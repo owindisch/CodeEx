@@ -1,5 +1,5 @@
 ---
-title: "Commuting by Car or Public Transport in Oslo"
+title: "Week 7, Case B: Transport Modes in Oslo (Local interpretation)"
 author: "Olivia Windisch -- FEM11152 Data Science for Marketing Analytics -- December 2026"
 header-includes:
   - \usepackage{booktabs}
@@ -11,13 +11,12 @@ header-includes:
   - \usepackage{titlesec}
   - \titlespacing*{\section}{0pt}{1.2ex plus 0.3ex}{0.5ex}
   - \setlength{\intextsep}{4pt}
-  - \AtBeginDocument{\setlength{\parskip}{3pt plus 1pt}}
+  - \AtBeginDocument{\setlength{\parskip}{3pt plus 1pt}\setlength{\abovedisplayskip}{3pt}\setlength{\belowdisplayskip}{3pt}}
   - \setlength{\abovecaptionskip}{2pt}
   - \setlength{\belowcaptionskip}{-6pt}
   - \setlength{\textfloatsep}{6pt}
   - \predate{}\postdate{\vspace{-1.5em}}\date{}
   - \posttitle{\par\end{center}\vspace{-0.3em}}
-  - \AtBeginDocument{\setlength{\abovedisplayskip}{3pt}\setlength{\belowdisplayskip}{3pt}}
 output:
   pdf_document:
     latex_engine: xelatex
@@ -30,73 +29,141 @@ urlcolor: blue
 linkcolor: red
 ---
 
-<!--
-SKETCH / TODO (delete before handing in)
-- install.packages(c("randomForest", "iml", "ggplot2", "gridExtra", "glmnet", "gower"))
-- Keep Assignment_TransportMode.R in the same folder as this .Rmd: the analysis
-  chunk runs that script, and Appendix B prints it.
-  (glmnet + gower are needed by iml::LocalModel = LIME)
-- Knit once. Inline R numbers fill in automatically. The interpretations were
-  written from a test run; check them against your own output, since Shapley
-  values are estimated by random sampling and can differ slightly.
-- Page limit: 2 pages main text (excl. references). No Appendix A:
-  both figures stay in the text. Appendix B (code) max 3 pages.
-- If the test set happens to contain no wrong prediction, change the seed
-  or n_test in Assignment_TransportMode.R.
--->
-
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
                       fig.align = "center", fig.pos = "H")
-```
-```{r analysis, include=FALSE, code=readLines("Assignment_TransportMode.R")}
-```
 
+```
+```{r data, include=FALSE}
+library(randomForest);library(iml);library(ggplot2);library(gridExtra)
+load("TransportModeSweden.RData")
+str(data)
+data$mode <- factor(data$mode, levels = c(0,1), labels = c("pt", "car"))
+n_raw <- nrow(data)
+outlier <- data$time_pt > 300 # all pt times with more than 5h one-way
+n_out <- sum(outlier); out_range <- range(data$time_pt[outlier])
+data <- data[!outlier, ] # removed outliers
+share_car <- mean(data$mode == "car")
+med <- sapply(data[, c("time_pt", "time_car", "time_ratio")], median)
+shares <- round(100*colMeans(data[, c("one_transfer", "mult_transfer", "walk_500", "wait_5",
+                                      "high_freq", "dist_20", "high_inc", "high_ed", "woman")]))
+car_by <- function(v)round(100*tapply(data$mode == "car", data[[v]], mean)) # % car per group
+car_by("woman"); car_by("wait_5")
+```
+```{r data-split, include=FALSE}
+set.seed(123)
+n_test <- 100 #  test set can be small for local interpretations
+test_rows <- unlist(lapply(split(seq_len(nrow(data)), data$mode),
+                           function(rows)sample(rows,round(n_test*length(rows) / nrow(data)))))
+train <- data[-test_rows, ]
+test <- data[test_rows, ]
+X_train <- train[, names(train) != "mode"]
+X_test <- test[, names(test) != "mode"]
+
+```
+```{r random-forest, include=FALSE}
+B <- 500; m <- floor(sqrt(ncol(X_train)))            
+set.seed(123)
+rf <- randomForest(mode ~ ., data = train, ntree = B, mtry = m)
+oob_share <- mean(rf$oob.times) / B # share of trees an obs. is OOB for
+acc_oob   <- 1 - rf$err.rate[B, "OOB"]               
+oob_share; acc_oob
+p_test    <- predict(rf, test, type = "prob")[, "car"] # share of trees voting car
+pred_test <- predict(rf, test, type = "class")
+correct   <- pred_test == test$mode
+acc_test  <- mean(correct)
+acc_baseline <- max(mean(test$mode == "car"), mean(test$mode == "pt")) # the most common class
+conf_matrix <- table(Predicted = pred_test, Actual = test$mode)
+conf_matrix
+precision <- conf_matrix["car", "car"] / sum(conf_matrix["car", ]) # share of predicted car users who drive
+recall    <- conf_matrix["car", "car"] / sum(conf_matrix[, "car"]) # share of car users predicted as such
+f1        <- 2 * precision * recall / (precision + recall)
+precision; recall; f1
+
+```
+```{r shapley, include=FALSE}
+predictor <- Predictor$new(rf, data = X_train, y = train$mode,
+                           predict.function = function(model, newdata) predict(model, newdata, type = "prob")[, "car"])
+M <- 100 
+set.seed(123)
+phi_all <- do.call(rbind, lapply(seq_len(nrow(X_test)), function(i) {
+  s <- Shapley$new(predictor, x.interest = X_test[i, ], sample.size = M)
+  cbind(id = i, s$results[, c("feature", "phi")])
+}))
+imp_local <- aggregate(phi ~ feature, data = transform(phi_all, phi = abs(phi)), FUN = mean)
+imp_local <- imp_local[order(-imp_local$phi), ]
+direction <- sapply(imp_local$feature, function(v) cor(phi_all$phi[phi_all$feature == v], X_test[[v]]))
+round(direction, 2) # corr between a predictor's value and its shap value
+
+```
+```{r most-confident-preds, include=FALSE}
+conf  <- abs(p_test - 0.5)
+obs_c <- which(correct)[which.max(conf[correct])]
+obs_w <- which(!correct)[which.max(conf[!correct])]
+test[c(obs_c, obs_w), ]; p_test[c(obs_c, obs_w)]
+avg_pred <- mean(predict(rf, train, type = "prob")[, "car"])   # E[f(X)] = v_x(empty set)
+M_ab <- 200                                                    # more draws for A and B: smaller standard errors
+set.seed(123)
+shap_c <- Shapley$new(predictor, x.interest = X_test[obs_c, ], sample.size = M_ab)
+shap_w <- Shapley$new(predictor, x.interest = X_test[obs_w, ], sample.size = M_ab)
+shap_c$results; shap_w$results
+
+eff_c <- c(sum(shap_c$results$phi), p_test[obs_c] - avg_pred) # efficiency
+eff_w <- c(sum(shap_w$results$phi), p_test[obs_w] - avg_pred) 
+se_max <- max(sqrt(c(shap_c$results$phi.var, shap_w$results$phi.var) / M_ab)) # largest monte carlo se
+eff_c; eff_w; se_max
+```
+```{r lime, include=FALSE}
+k <- 3 # LIME check: g uses at most k predictors
+lime_c <- LocalModel$new(predictor, x.interest = X_test[obs_c, ], k = k)
+lime_w <- LocalModel$new(predictor, x.interest = X_test[obs_w, ], k = k)
+lime_c$results[, c("feature", "beta", "effect")]; lime_w$results[, c("feature", "beta", "effect")]
+```
 # 1. Introduction
 
-The choice between a car and public transport (PT) matters to both commuters and cities. Commuters weigh aspects like travel time, flexibility and cost, while cities deal with the consequences, such as emissions and the use of public space. It is therefore relevant for a municipality to understand what makes people choose one mode over the other. This can show which measures could change the choice, and where to apply them. The municipality of Oslo provided data on 2,357 commuters. Their choice is predicted here with a *random forest*, a model that is often accurate but hard to interpret, a so-called "black box". This report therefore uses *local interpretation methods*, which explain the predictions for individual commuters. The report aims to answer the question *which trip and personal characteristics make commuters in Oslo choose the car over public transport, and which commuters' choices cannot be explained by these characteristics*.
+The choice between a car and public transport (PT) matters to both commuters and cities. Commuters weigh aspects like travel time, flexibility and cost, while cities deal with the consequences, such as emissions and the use of public space. It is therefore relevant for a municipality to understand what makes people choose one mode over the other. This can show which measures could change the choice, and where to apply them. The municipality of Oslo provided data on 2,357 commuters. Their choice is predicted here with a *random forest*, a model that is often accurate but hard to interpret, a so-called "black box". This report therefore uses *local interpretation methods*, which explain the predictions for individual commuters. It aims to answer the questions of *which trip and personal characteristics make commuters in Oslo choose the car over PT, and which commuters' choices cannot be explained by these characteristics*.
 
 # 2. Data
 
-The municipality of Oslo provided data on the daily commute of `r format(n_raw, big.mark = ",")` individuals. For `r n_out` (`r round(100*n_out/n_raw, 1)`%), the PT trip takes `r round(out_range[1])` to `r format(round(out_range[2]), big.mark = ",")` minutes; these implausible values are removed, leaving `r format(nrow(data), big.mark = ",")` commuters, of whom `r round(100*share_car, 1)`% drive. The 13 predictors are the PT and car travel times (medians `r round(med["time_pt"])` and `r round(med["time_car"])` minutes) and their ratio (PT/car, median `r round(med["time_ratio"], 2)`). Dummies indicate one (`r shares["one_transfer"]`%) or several (`r shares["mult_transfer"]`%) transfers, a walk of over 500 m to the stop (`r shares["walk_500"]`%), a wait of over five minutes at a transfer (`r shares["wait_5"]`%), more than eight departures per hour (`r shares["high_freq"]`%) and a trip of over 20 km (`r shares["dist_20"]`%). Personal predictors are high income (`r shares["high_inc"]`%), high education (`r shares["high_ed"]`%), gender (`r shares["woman"]`% women; `r car_by("woman")[1]`% of men but `r car_by("woman")[2]`% of women drive) and age (mean `r round(mean(data$age))`). A stratified test set of `r n_test` commuters is held out; `r format(nrow(train), big.mark = ",")` remain for training.
+The municipality of Oslo provided data on the daily commute of 2,357 individuals. For 39 commuters (1.7%), the PT trip takes between 521 and 1,470 minutes. These are likely measurement errors and are removed, leaving 2,318 commuters, of whom 49.1% drive a car. Thirteen predictors are used: the travel times by PT and by car (medians 50 and 26 minutes) and their ratio (PT/car, median `r round(med["time_ratio"], 2)`). Dummies indicate one (42%) or several (14%) transfers, a walk of more than 500 meters to the stop (46%), a wait of more than five minutes at a transfer (43%), more than eight departures per hour (37%) and a trip of over 20 km (38%). The person is described by high income (67%), high education (71%), gender (42% women; 56% of men and 40% of women drive a car) and age (mean 46). A stratified random test set of 100 commuters is held out; the other 2,218 form the training set.
 
 # 3. Methods
 
-Let $y \in \{0,1\}$ be a binary outcome and $x = (x_1, \dots, x_p)$ the values of the $p$ predictors of one observation. The outcome is predicted with a *random forest* (Breiman, 2001). In it, $B$ decision trees vote. Each tree is grown on a bootstrap sample and considers only $m \approx \sqrt{p}$ random predictors per split. The prediction $f(x)$ is the share of trees voting $y = 1$. The trees that did not see an observation give its *out-of-bag* (OOB) prediction, which estimates performance on new data (James et al., 2013). The forest is accurate, but a "black box": a human cannot easily understand its decisions (Miller, 2019). The forest is therefore interpreted with *local interpretation methods*. These explain a model *post hoc*, one prediction at a time. They are *model-agnostic*: they only vary the inputs and observe the predictions (Ribeiro et al., 2016a). They use that even a complex model often behaves simply near one observation. *Global* methods instead describe average behaviour, which can hide what drives one prediction (Molnar, 2022).
+A *random forest* (Breiman, 2001) predicts a binary outcome $y \in \{0,1\}$ from the values $x = (x_1, \dots, x_p)$ of $p$ predictors by letting $B$ decision trees vote, each grown on a bootstrap sample and considering only $m \approx \sqrt{p}$ random predictors per split. Its prediction $f(x)$ is the share of trees voting $y = 1$. Trees that did not see an observation give its *out-of-bag* (OOB) prediction, an estimate of performance on new data (James et al., 2013). Random forests are accurate but not readable as rules: a "black box" whose decisions a human cannot easily understand (Miller, 2019). *Local interpretation methods* explain such a model *post hoc*, one prediction at a time. They are *model-agnostic*, only varying inputs and observing predictions, and use that even a complex model often behaves simply near one observation (Ribeiro et al., 2016a). *Global* methods instead describe average behaviour, which can hide what drives one prediction (Molnar, 2022).
 
-The predictions are then explained with *Shapley values* (Shapley, 1953). These come from cooperative game theory. The predictors are players who share a payout: the gap between the prediction and the average prediction, $f(x) = \mathbb{E}[f(X)] + \sum_{j=1}^{p} \phi_j$. Here $X$ is a random training observation and $\phi_j$ the contribution of predictor $j$ (Štrumbelj & Kononenko, 2014). The model $f$ needs all predictors. So the value of a coalition $S \subseteq F = \{1, \dots, p\}$ is the expected prediction when the predictors in $S$ keep their values from $x$ and the others ($\bar S$) are drawn from the data: $v_x(S) = \mathbb{E}_{X_{\bar S}}\big[f(x_S, X_{\bar S})\big]$. If no predictor keeps its value, this is the average prediction, $v_x(\emptyset) = \mathbb{E}[f(X)]$. If all do, it is the prediction itself, $v_x(F) = f(x)$. The Shapley value is the weighted average of the marginal contributions of $j$ over all coalitions $S$ without $j$:
+The predictions are then explained with *Shapley values* (Shapley, 1953), which come from cooperative game theory. The predictors are players who share a payout: the gap between the prediction and the average prediction, $f(x) = \mathbb{E}[f(X)] + \sum_{j=1}^{p} \phi_j$. Here, $X$ is a random training observation and $\phi_j$ the contribution of predictor $j$ (Štrumbelj & Kononenko, 2014). The model $f$ needs all predictors, so the value of a coalition $S \subseteq F = \{1, \dots, p\}$ is the expected prediction when the predictors in $S$ keep their values from $x$ and the others ($\bar S$) are drawn from the data: $v_x(S) = \mathbb{E}_{X_{\bar S}}\big[f(x_S, X_{\bar S})\big]$. If no predictor keeps its value, this is the average prediction, $v_x(\emptyset) = \mathbb{E}[f(X)]$; if all do, it is $v_x(F) = f(x)$. The Shapley value averages the marginal contributions of $j$ over all coalitions $S$ without $j$:
 $$\phi_j = \sum_{S \subseteq F \setminus \{j\}} \frac{|S|!\,(p-|S|-1)!}{p!}\big[v_x(S \cup \{j\}) - v_x(S)\big].$$
-Here $|S|$ is the size of $S$. The weight is the share of the $p!$ orderings in which exactly $S$ precedes $j$. Shapley values are the only split that is *efficient* (the $\phi_j$ add up to $f(x) - \mathbb{E}[f(X)]$), *symmetric*, *additive* and gives zero to a predictor that never contributes (*dummy*; Shapley, 1953). There are $2^{p-1}$ coalitions, so $\phi_j$ is estimated by Monte Carlo (Štrumbelj & Kononenko, 2014; Molnar et al., 2018):
+Here, $|S|$ is the size of $S$, and the weight is the share of the $p!$ orderings in which exactly $S$ precedes $j$. Shapley values are the only split that is *efficient* (the $\phi_j$ add up to $f(x) - \mathbb{E}[f(X)]$), *symmetric*, *additive* and gives zero to a dummy predictor that never contributes (Shapley, 1953). There are $2^{p-1}$ coalitions, so $\phi_j$ is estimated by Monte Carlo (Štrumbelj & Kononenko, 2014; Molnar et al., 2018):
 $$\hat\phi_j = \frac{1}{M}\sum_{m=1}^{M}\big[f(x^{(m)}_{+j}) - f(x^{(m)}_{-j})\big].$$
-Each draw $m$ takes a random ordering and training observation $z^{(m)}$. Then $x^{(m)}_{+j}$ takes $x$'s values for $j$ and the predictors before it and $z^{(m)}$'s for the rest; $x^{(m)}_{-j}$ also takes $j$ from $z^{(m)}$. The mean $|\hat\phi_j|$ over many observations gives a global importance (Lundberg & Lee, 2017; Lundberg et al., 2020).
+Each draw $m$ takes a random ordering of the predictors and training observation $z^{(m)}$. Then $x^{(m)}_{+j}$ takes $x$'s values for $j$ and the predictors before it, and $z^{(m)}$'s for the rest; $x^{(m)}_{-j}$ is the same, except that $j$ also comes from $z^{(m)}$. Averaged over observations, $|\hat\phi_j|$ is a global importance (Lundberg & Lee, 2017; Lundberg et al., 2020).
 
-As a check, the predictions are also explained with *LIME* (Ribeiro et al., 2016b, eq. 1). LIME mimics $f$ near $x$ by a linear model $g \in G$:
+The predictions are also explained with *LIME* (Ribeiro et al., 2016b), a linear $g \in G$ mimicking $f$ near $x$:
 $$\xi(x) = \arg\min_{g \in G}\; \sum_{i=1}^{N} \pi_x(z_i)\big(f(z_i) - g(z_i)\big)^2 + \Omega(g).$$
-Here $z_1, \dots, z_N$ are sampled observations. The weight $\pi_x(z_i)$ is larger the closer $z_i$ is to $x$ (here one minus the Gower (1971) distance). The penalty $\Omega(g)$ limits $g$ to $k$ predictors. The coefficients of $g$ are the explanation.
+Here $z_1, \dots, z_N$ are sampled observations. The weight $\pi_x(z_i)$ grows as $z_i$ gets closer to $x$ (one minus the Gower (1971) distance), and $\Omega(g)$ limits $g$ to $k$ predictors, whose coefficients explain $f(x)$.
 
 The forest is evaluated on the test set by its *accuracy* (share correct), *precision* $P$ (share of predicted car users who drive) and *recall* $R$ (share of car users predicted as such), combined in $F_1 = 2PR/(P+R)$ (Tan et al., 2013). The accuracy, also OOB, should clearly exceed the *baseline* of always predicting the most common class. The Shapley values are checked for efficiency: the $\hat\phi_j$ should add up to $f(x) - \mathbb{E}[f(X)]$, with small Monte Carlo standard errors. Agreement with LIME adds trust (Molnar, 2022).
 
+
 # 4. Results
 
-The forest ($B = `r B`$, $m = `r m`$) is correct for `r round(100*acc_oob, 1)`% (OOB) and `r round(100*acc_test, 1)`% (test) of commuters, vs. a `r round(100*acc_baseline, 1)`% baseline. Precision is `r sprintf("%.2f", precision)` and recall `r sprintf("%.2f", recall)` ($F_1$ = `r sprintf("%.2f", f1)`); the forest misses a third of the car users.
+The forest ($B = 500$, $m = 3$) is correct for 70.6% (OOB) and 70% (test) of commuters, vs. a 51% baseline. Precision is 0.70 and recall 0.67 ($F_1$ = 0.69): the forest misses a third of the car users.
 
-```{r fig shapley, fig.width=10, fig.height=1.85, out.width="100%", fig.cap=sprintf("Shapley values (effect on the predicted car probability). Left: mean absolute value over the test set. Middle and right: commuters A (correct) and B (wrong), relative to the average prediction (%.2f).", avg_pred)}
+```{r fig-shapley, fig.width=10, fig.height=1.75, out.width="100%", fig.cap=sprintf("Shapley values (effect on the car probability). Left: mean absolute value over the test set. Middle, right: commuters A (correct) and B (wrong), relative to the average prediction (%.2f).", avg_pred)}
 th <- theme(text = element_text(size = 9), plot.title = element_text(size = 9))
 grid.arrange(
-  ggplot(imp_local, aes(x = phi, y = reorder(feature, phi))) + geom_col(fill = "steelblue") +
+  ggplot(imp_local, aes(x = phi, y = reorder(feature, phi))) + geom_col(fill = "pink") +
     labs(x = "Mean |Shapley value|", y = NULL, title = "Test set") + theme_minimal() + th,
   plot(shap_c) + ggtitle(sprintf("A (correct): actual %s, P(car) = %.2f", test$mode[obs_c], p_test[obs_c])) + th,
   plot(shap_w) + ggtitle(sprintf("B (wrong): actual %s, P(car) = %.2f", test$mode[obs_w], p_test[obs_w])) + th,
   ncol = 3, widths = c(0.8, 1, 1))
 ```
+Figure 1 (left) shows that the time ratio matters most: the slower PT is relative to the car, the likelier a commuter drives. Gender follows (women have a lower car probability), then the travel times and long waits. Waits, transfers and low frequencies also push towards the car. The highly educated drive less, age has no clear direction, and income, distance and walking barely matter.
 
-Figure 1 (left) shows that the time ratio matters most: the slower PT is relative to the car, the likelier a commuter drives. Gender follows (being a woman lowers it for almost everyone), then the travel times and long waits; waits, transfers and low frequencies push towards the car, so PT *quality* matters. The highly educated drive less; income, distance and walking hardly matter.
-
-Commuter A, the most confident correct prediction, drives and needs `r round(test$time_pt[obs_c])` minutes by PT against `r round(test$time_car[obs_c])` by car, with a transfer and a long wait. His car probability of `r round(p_test[obs_c], 2)` is mainly due to the high time ratio (about $+0.2$), helped by the long PT time, gender, education and the wait (Figure 1, middle). Commuter B, the most confidently wrong prediction, drives although the model gives her a car probability of only `r round(p_test[obs_w], 2)`. Her PT trip is short (`r round(test$time_pt[obs_w])` vs. `r round(test$time_car[obs_w])` minutes by car), direct and frequent; the low ratio, her gender and the short PT time lower the prediction (Figure 1, right). She probably drives for reasons outside the data, such as children or free parking. The $\phi_j$ add up to `r round(eff_c[1], 2)` and `r round(eff_w[1], 2)`, close to the required `r round(eff_c[2], 2)` and `r round(eff_w[2], 2)`, with standard errors of at most `r round(se_max, 3)`. LIME also ranks the time ratio first but picks the same predictors for A and B, so it is hardly local (Alvarez-Melis & Jaakkola, 2018).
+Commuter A, the most confident correct prediction, drives and needs 98 minutes by PT vs. 30 by car, with a transfer and a long wait. His car probability of 0.95 is mainly due to the high time ratio (about $+0.2$), helped by the long PT time, being a man, having no higher education and the wait (Figure 1, middle). Commuter B, the most confidently wrong prediction, drives although the model gives her a car probability of only 0.07. Her PT trip is short (35 vs. 23 minutes by car), direct and frequent, with no wait. All her Shapley values point to PT, led by the low ratio ($-0.12$), her gender ($-0.09$) and the short PT time ($-0.05$; Figure 1, right). She likely drives for reasons outside the data. The $\hat\phi_j$ add up to 0.51 and $-0.37$, against the required 0.47 and $-0.41$. With standard errors of up to 0.012 per predictor, this gap of about 0.04 is within Monte Carlo error. LIME also ranks the time ratio first, but picks the same three predictors with similar coefficients for A and B, so it is hardly local (Alvarez-Melis & Jaakkola, 2018).
 
 # 5. Conclusions and Discussion
 
-Commuters in Oslo mainly drive when PT is much slower than the car and involves long waits, transfers and low frequencies; women and highly educated commuters drive less. Faster PT and shorter waits seem most promising, although choices like B's remain unexplained; data on car ownership and parking, more test commuters and a tuned forest would help. As the time ratio depends on the travel times, the explanations use unrealistic combinations (Aas et al., 2021); they describe the model, not causes (Molnar, 2022).
+Commuters in Oslo mainly drive when PT is much slower than the car and involves long waits, transfers and low frequencies. Women and the highly educated drive less. Faster PT and shorter waits seem most promising, although some choices remain unexplained: commuters like B, with fast and direct PT, still drive. Data on car ownership and parking, more test commuters and draws, and a tuned forest would help. As the time ratio depends on the travel times, the explanations use unrealistic combinations (Aas et al., 2021) and describe the model, not causes (Molnar, 2022).
 
 \newpage
 
@@ -136,19 +203,9 @@ Tan, P., Steinbach, M., & Kumar, V. (2013). *Introduction to Data Mining* (Pears
 
 # Appendix B (Code)
 
-\begingroup
-\setlength{\parindent}{0pt}
-\setlength{\parskip}{0pt}
+\footnotesize
 
-```{=latex}
-\lstinputlisting[
-basicstyle=\ttfamily\fontsize{9}{10}\selectfont,
-columns=fullflexible,
-breaklines=true,
-keepspaces=true,
-showstringspaces=false,
-frame=none
-]{Assignment_TransportMode.R}
+```{r appendix, ref.label = setdiff(knitr::all_labels(), c("setup", "appendix")), echo = TRUE, eval = FALSE}
 ```
 
-\endgroup
+\normalsize
