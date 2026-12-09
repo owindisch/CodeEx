@@ -128,7 +128,7 @@ The choice between a car and public transport (PT) matters to both commuters and
 
 # 2. Data
 
-The municipality of Oslo provided data on the daily commute of 2,357 individuals. For 39 commuters (1.7%), the PT trip takes between 521 and 1,470 minutes. These are likely measurement errors and are removed, leaving 2,318 commuters, of whom 49.1% drive a car. Thirteen predictors are used: the travel times by PT and by car (medians 50 and 26 minutes) and their ratio (PT/car, median `r round(med["time_ratio"], 2)`). Dummies indicate one (42%) or several (14%) transfers, a walk of more than 500 meters to the stop (46%), a wait of more than five minutes at a transfer (43%), more than eight departures per hour (37%) and a trip of over 20 km (38%). The person is described by high income (67%), high education (71%), gender (42% women; 56% of men and 40% of women drive a car) and age (mean 46). A stratified random test set of 100 commuters is held out; the other 2,218 form the training set.
+The data were provided by the municipality of Oslo and describe the daily commute of 2,357 individuals. For 39 commuters (1.7%), the PT trip takes between 521 and 1,470 minutes. These are likely measurement errors and are removed, leaving 2,318 commuters, of whom 49.1% drive a car. Thirteen predictors describe the commute and the person: the travel times by PT and by car (medians are 50 and 26 minutes) and their ratio (PT/car, median `r round(med["time_ratio"], 2)`). Dummies indicate one (42%) or several (14%) transfers, a walk of more than 500 meters to the stop (46%), a wait of more than five minutes at a transfer (43%), more than eight departures per hour (37%) and a trip of over 20 km (38%). The person is described by high income (67%), high education (71%), gender (42% women; 56% of men and 40% of women drive a car) and age (mean 46). A stratified random test set of 100 commuters is held out. The other 2,218 commuters form the training set.
 
 # 3. Methods
 
@@ -165,7 +165,7 @@ Commuter A, the most confident correct prediction, drives and needs 98 minutes b
 
 # 5. Conclusions and Discussion
 
-Commuters in Oslo mainly drive when PT is much slower than the car and involves long waits, transfers and low frequencies. Women and the highly educated drive less. Faster PT and shorter waits seem most promising, although some choices remain unexplained: commuters like B, with fast and direct PT, still drive. Data on car ownership and parking, more test commuters and draws, and a tuned forest would help. As the time ratio depends on the travel times, the explanations use unrealistic combinations (Aas et al., 2021) and describe the model, not causes (Molnar, 2022).
+Commuters in Oslo mainly drive when PT is much slower than the car and involves long waits, transfers and low frequencies. Women and highly educated commuters drive less. Faster PT and shorter waits seem most promising, although some choices remain unexplained: commuters like B, with fast and direct PT, still drive a car. The analysis has limitations. As the time ratio depends on the travel times, the explanations also evaluate unrealistic combinations (Aas et al., 2021). Moreover, they describe the model, not causes (Molnar, 2022). Data on car ownership and parking, more test commuters, more Monte Carlo draws and a tuned forest could improve the model and its explanations.
 
 \newpage
 
