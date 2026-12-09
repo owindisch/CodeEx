@@ -80,7 +80,7 @@ The *accuracy* on the test set and OOB should clearly exceed the *baseline* of a
 
 # 4. Results
 
-The forest ($B = 500$, $m = 3$) is correct for `r round(100*acc_oob, 1)`% (OOB) and `r round(100*acc_test, 1)`% (test) of commuters, vs. a `r round(100*acc_baseline, 1)`% baseline.
+The forest ($B = `r B`$, $m = `r m`$) is correct for `r round(100*acc_oob, 1)`% (OOB) and `r round(100*acc_test, 1)`% (test) of commuters, vs. a `r round(100*acc_baseline, 1)`% baseline.
 
 ```{r fig shapley, fig.width=10, fig.height=1.85, out.width="100%", fig.cap=sprintf("Shapley values (effect on the predicted car probability). Left: mean absolute value over the test set. Middle and right: commuters A (correct) and B (wrong), relative to the average prediction (%.2f).", avg_pred)}
 th <- theme(text = element_text(size = 9), plot.title = element_text(size = 9))
