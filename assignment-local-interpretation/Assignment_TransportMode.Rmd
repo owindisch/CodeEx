@@ -1,13 +1,13 @@
 ---
 title: "Week 7, Case B: Transport Modes in Oslo (Local interpretation)"
-author: "Olivia Windisch -- FEM11152 Data Science for Marketing Analytics -- December 2026"
+author: '`Olivia Windisch \\ {\small FEM11152 Data Science for Marketing Analytics \textbullet{} December 2026}`{=latex}'
 header-includes:
   - \usepackage{booktabs}
   - \usepackage{makecell}
   - \usepackage{listings}
   - \usepackage{float}
   - \usepackage{titling}
-  - \setlength{\droptitle}{-3cm}
+  - \setlength{\droptitle}{-2.7cm}
   - \usepackage{titlesec}
   - \titlespacing*{\section}{0pt}{1.2ex plus 0.3ex}{0.5ex}
   - \setlength{\intextsep}{4pt}
@@ -15,8 +15,11 @@ header-includes:
   - \setlength{\abovecaptionskip}{2pt}
   - \setlength{\belowcaptionskip}{-6pt}
   - \setlength{\textfloatsep}{6pt}
-  - \predate{}\postdate{\vspace{-1.5em}}\date{}
-  - \posttitle{\par\end{center}\vspace{-0.3em}}
+  - \pretitle{\begin{center}\Large\bfseries}
+  - \posttitle{\par\end{center}\vspace{-0.1em}}
+  - \preauthor{\begin{center}\normalsize\renewcommand{\arraystretch}{1.25}\begin{tabular}[t]{c}}
+  - \postauthor{\end{tabular}\par\end{center}\vspace{-0.3em}\noindent\rule{\textwidth}{0.4pt}}
+  - \predate{}\postdate{\vspace{-1.6em}}\date{}
 output:
   pdf_document:
     latex_engine: xelatex
