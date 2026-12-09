@@ -34,7 +34,13 @@ pred_test <- predict(rf, test, type = "class")
 correct   <- pred_test == test$mode
 acc_test  <- mean(correct)
 acc_baseline <- max(mean(test$mode == "Car"), mean(test$mode == "PT"))   # always predict the most common class
-table(Predicted = pred_test, Actual = test$mode)
+conf_matrix <- table(Predicted = pred_test, Actual = test$mode)
+conf_matrix
+# car = positive class
+precision <- conf_matrix["Car", "Car"] / sum(conf_matrix["Car", ])   # share of predicted car users who drive
+recall    <- conf_matrix["Car", "Car"] / sum(conf_matrix[, "Car"])   # share of car users predicted as such
+f1        <- 2 * precision * recall / (precision + recall)
+precision; recall; f1
 
 # Shapley values: Monte Carlo estimate with M draws (Strumbelj & Kononenko, 2014), background data = training set
 predictor <- Predictor$new(rf, data = X_train, y = train$mode,
