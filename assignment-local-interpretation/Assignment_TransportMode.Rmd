@@ -1,7 +1,6 @@
 ---
 title: "Commuting by Car or Public Transport in Oslo"
-author: Olivia Windisch
-date: "December, 2026"
+author: "Olivia Windisch -- FEM11152 Data Science for Marketing Analytics -- December 2026"
 header-includes:
   - \usepackage{booktabs}
   - \usepackage{makecell}
@@ -12,11 +11,16 @@ header-includes:
   - \usepackage{titlesec}
   - \titlespacing*{\section}{0pt}{1.2ex plus 0.3ex}{0.5ex}
   - \setlength{\intextsep}{4pt}
+  - \setlength{\abovecaptionskip}{2pt}
+  - \setlength{\belowcaptionskip}{-6pt}
+  - \setlength{\textfloatsep}{6pt}
+  - \predate{}\postdate{\vspace{-1.5em}}\date{}
+  - \posttitle{\par\end{center}\vspace{-0.3em}}
+  - \AtBeginDocument{\setlength{\abovedisplayskip}{3pt}\setlength{\belowdisplayskip}{3pt}}
 output:
   pdf_document:
     latex_engine: xelatex
     fig_crop: false
-subtitle: FEM11152 – Data Science for Marketing Analytics
 fontsize: 11pt
 geometry: "hmargin=2cm, vmargin=1.7cm"
 editor_options:
@@ -53,25 +57,27 @@ The choice between a car and public transport (PT) matters to both commuters and
 
 # 2. Data
 
-The data were provided by the municipality of Oslo and describe the daily commute of `r format(n_raw, big.mark = ",")` individuals. For `r n_out` of them (`r round(100*n_out/n_raw, 1)`%), the PT trip takes `r round(out_range[1])` to `r format(round(out_range[2]), big.mark = ",")` minutes, which is implausible for a commute; these probable measurement errors are removed, leaving `r format(nrow(data), big.mark = ",")` commuters, of whom `r round(100*share_car, 1)`% drive. Thirteen predictors describe the trip and the person: the travel times by PT and by car (medians `r round(med["time_pt"])` and `r round(med["time_car"])` minutes) and their ratio (PT/car, median `r round(med["time_ratio"], 2)`). Dummies indicate one (`r shares["one_transfer"]`%) or several (`r shares["mult_transfer"]`%) transfers, a walk of over 500 m to the stop (`r shares["walk_500"]`%), a wait of over five minutes at a transfer (`r shares["wait_5"]`%), more than eight departures per hour (`r shares["high_freq"]`%) and a trip of over 20 km (`r shares["dist_20"]`%). The person is described by high income (`r shares["high_inc"]`%), high education (`r shares["high_ed"]`%), gender (`r shares["woman"]`% women; `r car_by("woman")[1]`% of men but `r car_by("woman")[2]`% of women drive) and age (mean `r round(mean(data$age))`). A stratified random test set of `r n_test` commuters is held out; the other `r format(nrow(train), big.mark = ",")` form the training set.
+The data were provided by the municipality of Oslo and describe the daily commute of `r format(n_raw, big.mark = ",")` individuals. For `r n_out` (`r round(100*n_out/n_raw, 1)`%), the PT trip takes `r round(out_range[1])` to `r format(round(out_range[2]), big.mark = ",")` minutes, implausible for a commute; these probable errors are removed, leaving `r format(nrow(data), big.mark = ",")` commuters, of whom `r round(100*share_car, 1)`% drive. Thirteen predictors describe the trip and the person: travel times by PT and by car (medians `r round(med["time_pt"])` and `r round(med["time_car"])` minutes) and their ratio (PT/car, median `r round(med["time_ratio"], 2)`). Dummies indicate one (`r shares["one_transfer"]`%) or several (`r shares["mult_transfer"]`%) transfers, a walk of over 500 m to the stop (`r shares["walk_500"]`%), a wait of over five minutes at a transfer (`r shares["wait_5"]`%), more than eight departures per hour (`r shares["high_freq"]`%) and a trip of over 20 km (`r shares["dist_20"]`%). The person is described by high income (`r shares["high_inc"]`%), high education (`r shares["high_ed"]`%), gender (`r shares["woman"]`% women; `r car_by("woman")[1]`% of men but `r car_by("woman")[2]`% of women drive) and age (mean `r round(mean(data$age))`). A stratified test set of `r n_test` commuters is held out; `r format(nrow(train), big.mark = ",")` remain for training.
 
 # 3. Methods
 
-A *random forest* (Breiman, 2001) lets many decision trees vote, each grown on a bootstrap sample with a random subset of predictors per split. It is more accurate than a single tree (James et al., 2013) but cannot be read as rules: a "black box". *Local interpretation methods* explain such a model one prediction at a time, as even a complex model often behaves simply close to one observation (Ribeiro et al., 2016a). They are *model-agnostic*: they only use the model's inputs and outputs (Molnar, 2022).
+A *random forest* (Breiman, 2001) lets many decision trees vote. A single tree is unstable; averaging many trees, each grown on a bootstrap sample, reduces this variance (Breiman, 1996), but the result can no longer be read as rules: it is a "black box". *Local interpretation methods* explain one prediction at a time, as even a complex model often behaves simply near one observation (Ribeiro et al., 2016a). They are *model-agnostic*: they only use the model's inputs and outputs (Molnar, 2022).
 
-Let $y \in \{0,1\}$ be a binary outcome and $x = (x_1, \dots, x_p)$ the values of the $p$ predictors of one observation. The forest predicts $f(x) = \hat P(y = 1 \mid x)$, the share of trees voting for class 1, and $y = 1$ if $f(x) > 0.5$ (Liaw & Wiener, 2002). Let $F = \{1, \dots, p\}$ be the set of predictors and $X$ a random training observation, so $\mathbb{E}[f(X)]$ is the average prediction. *Shapley values* (Shapley, 1953) split the difference $f(x) - \mathbb{E}[f(X)]$ fairly among the predictors, like a payout among players. The value of predictor $j$ is its average contribution over all subsets $S$ of the other predictors (Štrumbelj & Kononenko, 2014):
+Let $y \in \{0,1\}$ be a binary outcome, $x = (x_1, \dots, x_p)$ the values of the $p$ predictors of one observation, and $n$ the number of training observations. Tree $b = 1, \dots, B$ is grown on a bootstrap sample ($n$ draws with replacement) and votes $\hat f^{*b}(x) \in \{0,1\}$. The predicted probability is the share of votes, $f(x) = \hat P(y = 1 \mid x) = \frac{1}{B}\sum_{b=1}^{B} \hat f^{*b}(x)$, and it predicts $y = 1$ if $f(x) > 0.5$ (Breiman, 1996; James et al., 2013, eq. 8.2). If each tree has variance $\sigma^2$ and two trees have correlation $\rho$, the variance of this average is $\rho\sigma^2 + \frac{1-\rho}{B}\sigma^2$ (Hastie et al., 2009, eq. 15.1): more trees shrink only the second term, so a random forest lowers $\rho$ by considering only $m \approx \sqrt{p}$ randomly chosen predictors at each split (Breiman, 2001; Liaw & Wiener, 2002). An observation is left out of a bootstrap sample with probability $(1 - 1/n)^n \approx e^{-1} \approx 0.37$ (Efron & Tibshirani, 1993). The majority vote $\hat C_{\text{OOB}}(x_i)$ of the trees that did not see observation $i$ gives the *out-of-bag* (OOB) error $\frac{1}{n}\sum_{i=1}^{n} I\big(y_i \neq \hat C_{\text{OOB}}(x_i)\big)$, with indicator $I(\cdot)$, an estimate of the error on new data (Breiman, 2001).
+
+Let $F = \{1, \dots, p\}$ be the set of predictors and $X$ a random training observation, so $\mathbb{E}[f(X)]$ is the average prediction. *Shapley values* (Shapley, 1953) split $f(x) - \mathbb{E}[f(X)]$ fairly among the predictors, like a payout among players: predictor $j$ gets its average contribution over all subsets $S$ of the other predictors (Štrumbelj & Kononenko, 2014):
 $$\phi_j = \sum_{S \subseteq F \setminus \{j\}} \frac{|S|!\,(p-|S|-1)!}{p!}\big[v(S \cup \{j\}) - v(S)\big],$$
-where $|S|$ is the size of $S$ and $v(S)$ the expected prediction when the predictors in $S$ keep their values from $x$ and the others are drawn from random training observations. A positive $\phi_j$ raises the predicted probability of $y=1$, a negative one lowers it. As there are $2^{p-1}$ subsets, $\phi_j$ is estimated from $M$ random draws (Štrumbelj & Kononenko, 2014; Molnar et al., 2018). As a check, *LIME* (Ribeiro et al., 2016b) fits a simple linear model $g$ that mimics $f$ close to $x$:
+where $|S|$ is the size of $S$ and $v(S)$ the expected prediction when the predictors in $S$ keep their values from $x$ and the others are drawn from random training observations. A positive $\phi_j$ raises $f(x)$, a negative one lowers it. As there are $2^{p-1}$ subsets, $\phi_j$ is estimated from $M$ random draws (Štrumbelj & Kononenko, 2014; Molnar et al., 2018). As a check, *LIME* (Ribeiro et al., 2016b) fits a simple linear model $g$ that mimics $f$ close to $x$:
 $$\hat g = \arg\min_{g \in G} \sum_{i=1}^{n} \pi_x(z_i)\big(f(z_i) - g(z_i)\big)^2 + \Omega(g),$$
 where $G$ is the set of linear models, $z_1, \dots, z_n$ the training observations, $\pi_x(z_i)$ a weight that increases with the similarity of $z_i$ to $x$ (one minus the Gower (1971) distance), and $\Omega(g)$ restricts $g$ to at most $k$ predictors.
 
-The *accuracy* (share of correct predictions) on the test set and on the *out-of-bag* (OOB) observations each tree did not see should clearly exceed the *baseline* of always predicting the most common class (Tan et al., 2013; James et al., 2013). The $\phi_j$ must add up to $f(x) - \mathbb{E}[f(X)]$ (*efficiency*), with small standard errors. The mean $|\phi_j|$ over many observations ranks the predictors by importance (Lundberg et al., 2020), and agreement with LIME makes the explanations more trustworthy.
+The *accuracy* (share correct) on the test set and OOB (one minus the OOB error) should clearly exceed the *baseline* of always predicting the most common class (Tan et al., 2013). The $\phi_j$ must add up to $f(x) - \mathbb{E}[f(X)]$ (*efficiency*), with small standard errors. The mean $|\phi_j|$ over many observations ranks the predictors by importance (Lundberg et al., 2020); agreement with LIME supports them.
 
 # 4. Results
 
-A forest of 500 trees classifies `r round(100*acc_oob, 1)`% of the OOB and `r round(100*acc_test, 1)`% of the test commuters correctly, clearly above the baseline of `r round(100*acc_baseline, 1)`%.
+A forest of $B = 500$ trees with $m = \lfloor\sqrt{13}\rfloor = 3$ classifies `r round(100*acc_oob, 1)`% of the OOB and `r round(100*acc_test, 1)`% of the test commuters correctly vs. a baseline of `r round(100*acc_baseline, 1)`%.
 
-```{r fig shapley, fig.width=10, fig.height=2.0, out.width="100%", fig.cap=sprintf("Shapley values (effect on the predicted car probability). Left: mean absolute value over the test set. Middle and right: commuters A (correct) and B (wrong), relative to the average prediction (%.2f).", avg_pred)}
+```{r fig shapley, fig.width=10, fig.height=1.85, out.width="100%", fig.cap=sprintf("Shapley values (effect on the predicted car probability). Left: mean absolute value over the test set. Middle and right: commuters A (correct) and B (wrong), relative to the average prediction (%.2f).", avg_pred)}
 th <- theme(text = element_text(size = 9), plot.title = element_text(size = 9))
 grid.arrange(
   ggplot(imp_local, aes(x = phi, y = reorder(feature, phi))) + geom_col(fill = "steelblue") +
@@ -81,15 +87,15 @@ grid.arrange(
   ncol = 3, widths = c(0.8, 1, 1))
 ```
 
-Figure 1 (left) shows that the time ratio is by far the most important predictor: the slower PT is relative to the car, the more likely a commuter drives. Gender follows, as being a woman lowers the car probability for almost every test commuter, then the travel times and a long wait at a transfer. Waits, transfers and low frequencies all push towards the car, so the *quality* of PT matters as well as its speed. Highly educated commuters drive less; income, distance and the walk to the stop hardly matter.
+Figure 1 (left) shows that the time ratio is by far the most important predictor: the slower PT is relative to the car, the likelier a commuter drives. Gender follows (being a woman lowers the car probability for almost everyone), then the travel times and a long wait at a transfer. Waits, transfers and low frequencies push towards the car, so the *quality* of PT matters too. Highly educated commuters drive less; income, distance and the walk to the stop hardly matter.
 
-Commuter A, the most confident correct prediction, is a man who drives and needs `r round(test$time_pt[obs_c])` minutes by PT against `r round(test$time_car[obs_c])` by car, with a transfer and a long wait. His car probability of `r round(p_test[obs_c], 2)` is mainly due to the high time ratio (about $+0.2$), helped by the long PT time, his gender, education and the wait (Figure 1, middle). Commuter B, the most confidently wrong prediction, drives although the model gives her a car probability of only `r round(p_test[obs_w], 2)`. Her PT trip is short (`r round(test$time_pt[obs_w])` against `r round(test$time_car[obs_w])` minutes by car), direct and frequent, and the low ratio, her gender and the short PT time all lower the prediction (Figure 1, right). She probably drives for reasons outside the data, such as children, work or free parking: the error reflects missing information, not an unreasonable model.
+Commuter A, the most confident correct prediction, drives and needs `r round(test$time_pt[obs_c])` minutes by PT against `r round(test$time_car[obs_c])` by car, with a transfer and a long wait. His car probability of `r round(p_test[obs_c], 2)` is mainly due to the high time ratio (about $+0.2$), helped by the long PT time, his gender, education and the wait (Figure 1, middle). Commuter B, the most confidently wrong prediction, drives although the model gives her a car probability of only `r round(p_test[obs_w], 2)`. Her PT trip is short (`r round(test$time_pt[obs_w])` against `r round(test$time_car[obs_w])` minutes by car), direct and frequent, and the low ratio, her gender and the short PT time all lower the prediction (Figure 1, right). She probably drives for reasons outside the data, such as children, work or free parking: the error reflects missing information.
 
-The Shapley values add up to `r round(eff_c[1], 2)` and `r round(eff_w[1], 2)`, close to the required `r round(eff_c[2], 2)` and `r round(eff_w[2], 2)`, with standard errors of at most `r round(se_max, 3)`. LIME also ranks the time ratio first, but selects the same predictors for A and B, so it is hardly local here (Alvarez-Melis & Jaakkola, 2018).
+The $\phi_j$ add up to `r round(eff_c[1], 2)` and `r round(eff_w[1], 2)`, close to the required `r round(eff_c[2], 2)` and `r round(eff_w[2], 2)`, with standard errors of at most `r round(se_max, 3)`. LIME also ranks the time ratio first but picks the same predictors for A and B, so it is hardly local (Alvarez-Melis & Jaakkola, 2018).
 
 # 5. Conclusions and Discussion
 
-Commuters in Oslo mainly choose the car when PT is much slower than the car and involves long waits, transfers and low frequencies; women and highly educated commuters drive less. Making PT relatively faster and reducing waits at transfers therefore seem most promising, although many choices, like commuter B's, remain unexplained. Data on car ownership, parking and combined trips, a larger test set and a tuned forest would improve the analysis. As the time ratio is a function of the travel times, the explanations also evaluate unrealistic combinations (Aas et al., 2021), and they describe the model, not causal effects (Molnar, 2022).
+Commuters in Oslo mainly drive when PT is much slower than the car and involves long waits, transfers and low frequencies; women and highly educated commuters drive less. Faster PT and shorter waits at transfers therefore seem most promising, although choices like commuter B's remain unexplained. Data on car ownership and parking, more test commuters and a tuned forest would help. As the time ratio depends on the travel times, the explanations also evaluate unrealistic combinations (Aas et al., 2021), and they describe the model, not causal effects (Molnar, 2022).
 
 \newpage
 
@@ -99,9 +105,15 @@ Aas, K., Jullum, M., & Løland, A. (2021). Explaining individual predictions whe
 
 Alvarez-Melis, D., & Jaakkola, T. S. (2018). On the robustness of interpretability methods. *ICML Workshop on Human Interpretability in Machine Learning (WHI 2018)*. arXiv:1806.08049.
 
+Breiman, L. (1996). Bagging predictors. *Machine Learning, 24(2), 123–140*. https://doi.org/10.1007/BF00058655
+
 Breiman, L. (2001). Random forests. *Machine Learning, 45(1), 5–32*. https://doi.org/10.1023/A:1010933404324
 
+Efron, B., & Tibshirani, R. J. (1993). *An introduction to the bootstrap*. Chapman & Hall.
+
 Gower, J. C. (1971). A general coefficient of similarity and some of its properties. *Biometrics, 27(4), 857–871*. https://doi.org/10.2307/2528823
+
+Hastie, T., Tibshirani, R., & Friedman, J. (2009). *The elements of statistical learning* (2nd ed.). In Springer series in statistics. https://doi.org/10.1007/978-0-387-84858-7
 
 James, G., Witten, D., Hastie, T., & Tibshirani, R. (2013). *An introduction to statistical learning*. In Springer texts in statistics. https://doi.org/10.1007/978-1-4614-7138-7
 
