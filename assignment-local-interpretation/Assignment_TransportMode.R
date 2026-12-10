@@ -75,6 +75,12 @@ lime_c <- LocalModel$new(predictor, x.interest = X_test[obs_c, ], k = k)
 lime_w <- LocalModel$new(predictor, x.interest = X_test[obs_w, ], k = k)
 lime_c$results[, c("feature", "beta", "effect")]; lime_w$results[, c("feature", "beta", "effect")]
 
+lab <- function(s) { # round numeric feature values in the plot labels
+  r <- s$results
+  v <- suppressWarnings(as.numeric(sub(".*=", "", r$feature.value)))
+  s$results$feature.value <- paste0(r$feature, "=", ifelse(is.na(v), sub(".*=", "", r$feature.value), round(v, 2)))
+  s }
+shap_c <- lab(shap_c); shap_w <- lab(shap_w)
 th <- theme(text = element_text(size = 9), plot.title = element_text(size = 9))
 grid.arrange(
   ggplot(imp_local, aes(x = phi, y = reorder(feature, phi))) + geom_col(fill = "pink") +
